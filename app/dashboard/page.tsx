@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
@@ -15,6 +14,16 @@ type CampusPost = {
   created_at: string;
 };
 
+type VendorProfile = {
+  id: string;
+  business_name: string;
+  university: string | null;
+  description: string | null;
+  profile_image: string | null;
+  whatsapp: string | null;
+  is_verified: boolean;
+};
+
 export default function DashboardPage() {
   const router = useRouter();
 
@@ -23,15 +32,21 @@ export default function DashboardPage() {
   const [userId, setUserId] = useState("");
   const [displayName, setDisplayName] = useState("CampusLink Student");
   const [university, setUniversity] = useState("University not specified");
+
+  const [isVendor, setIsVendor] = useState(false);
+  const [vendorProfile, setVendorProfile] =
+    useState<VendorProfile | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    const loadDashboard = async () => {
-      const { data: authData } = await supabase.auth.getUser();
+    async function loadDashboard() {
+      const { data: authData, error: authError } =
+        await supabase.auth.getUser();
 
-      if (!authData.user) {
+      if (authError || !authData.user) {
         router.push("/login");
         return;
       }
@@ -40,18 +55,50 @@ export default function DashboardPage() {
 
       setUserId(user.id);
 
-      setDisplayName(
+      const name =
         user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.email?.split("@")[0] ||
-          "CampusLink Student"
-      );
+        user.user_metadata?.name ||
+        user.email?.split("@")[0] ||
+        "CampusLink Student";
 
-      setUniversity(
+      setDisplayName(name);
+
+      const userUniversity =
         user.user_metadata?.university ||
-          "University not specified"
-      );
+        "University not specified";
 
+      setUniversity(userUniversity);
+
+      // Load the vendor profile.
+      const { data: vendorData, error: vendorError } =
+        await supabase
+          .from("vendor_profiles")
+          .select("*")
+          .eq("id", user.id)
+          .maybeSingle();
+
+      const accountType = String(
+        user.user_metadata?.account_type || ""
+      ).toLowerCase();
+
+      if (vendorError) {
+        console.error("Vendor profile loading error:", vendorError.message);
+      }
+
+      if (vendorData) {
+        const vendor = vendorData as VendorProfile;
+
+        setVendorProfile(vendor);
+        setIsVendor(true);
+
+        if (vendor.university) {
+          setUniversity(vendor.university);
+        }
+      } else if (accountType === "vendor") {
+        setIsVendor(true);
+      }
+
+      // Load campus posts.
       const { data, error } = await supabase
         .from("campus_posts")
         .select("*")
@@ -64,12 +111,14 @@ export default function DashboardPage() {
       }
 
       setLoading(false);
-    };
+    }
 
     void loadDashboard();
   }, [router]);
 
-  const createPost = async (event: FormEvent<HTMLFormElement>) => {
+  const createPost = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
 
     if (!content.trim()) {
@@ -103,7 +152,11 @@ export default function DashboardPage() {
       return;
     }
 
-    setPosts((previous) => [data as CampusPost, ...previous]);
+    setPosts((previous) => [
+      data as CampusPost,
+      ...previous,
+    ]);
+
     setContent("");
     setMessage("Your post has been published!");
   };
@@ -139,7 +192,7 @@ export default function DashboardPage() {
   };
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white">
+    <main className="min-h-screen bg-slate-950 pb-20 text-white">
 
       {/* HEADER */}
 
@@ -147,12 +200,10 @@ export default function DashboardPage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
 
           <Link href="/dashboard" className="text-2xl font-black">
-            Campus<span className="text-yellow-400">Link</span>
-            <span className="text-yellow-400">.</span>
+            Campus<span className="text-yellow-400">Link</span>.
           </Link>
 
           <nav className="hidden items-center gap-7 text-sm font-semibold md:flex">
-
             <Link href="/dashboard" className="text-yellow-400">
               Home
             </Link>
@@ -172,7 +223,6 @@ export default function DashboardPage() {
             <Link href="/profile" className="hover:text-yellow-400">
               Profile
             </Link>
-
           </nav>
 
           <button
@@ -212,6 +262,21 @@ export default function DashboardPage() {
                 🛍️ Marketplace
               </Link>
 
+              {isVendor && (
+                <>
+                  <Link href="/vendor-profile" className="block hover:text-yellow-400">
+                    🏪 Manage My Store
+                  </Link>
+
+                  <Link
+                    href={vendorProfile ? `/store/${userId}` : "/vendor-profile"}
+                    className="block hover:text-yellow-400"
+                  >
+                    🌐 View My Store
+                  </Link>
+                </>
+              )}
+
               <Link href="/communities" className="block hover:text-yellow-400">
                 👥 Communities
               </Link>
@@ -233,7 +298,6 @@ export default function DashboardPage() {
               </Link>
 
             </div>
-
           </div>
 
           <div className="mt-5 rounded-2xl border border-yellow-400/20 bg-yellow-400/10 p-5">
@@ -250,7 +314,7 @@ export default function DashboardPage() {
 
         </aside>
 
-        {/* SOCIAL FEED */}
+        {/* MAIN FEED */}
 
         <section className="min-w-0">
 
@@ -269,6 +333,143 @@ export default function DashboardPage() {
             </p>
 
           </div>
+
+          {/* VENDOR DASHBOARD CARD */}
+
+          {isVendor && (
+
+            <div className="mb-7 overflow-hidden rounded-2xl border border-yellow-400/20 bg-linear-to-br from-yellow-400/10 to-slate-900 p-6">
+
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+
+                <div className="flex items-center gap-4">
+
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-yellow-400/30 bg-slate-800">
+
+                    {vendorProfile?.profile_image ? (
+                      <img
+                        src={vendorProfile.profile_image}
+                        alt="Store profile"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-3xl">🏪</span>
+                    )}
+
+                  </div>
+
+                  <div>
+
+                    <p className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                      Vendor Dashboard
+                    </p>
+
+                    <h2 className="mt-1 text-xl font-bold">
+                      {vendorProfile?.business_name || "Your Store"}
+                    </h2>
+
+                    <p className="mt-1 text-sm text-slate-400">
+                      {vendorProfile?.university || university}
+                    </p>
+
+                    {vendorProfile?.is_verified ? (
+                      <span className="mt-2 inline-block rounded-full bg-green-400/10 px-3 py-1 text-xs font-bold text-green-400">
+                        ✓ Verified Vendor
+                      </span>
+                    ) : (
+                      <span className="mt-2 inline-block rounded-full bg-yellow-400/10 px-3 py-1 text-xs font-bold text-yellow-400">
+                        Verification pending
+                      </span>
+                    )}
+
+                  </div>
+
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+
+                  <Link
+                    href="/vendor-profile"
+                    className="rounded-xl bg-yellow-400 px-5 py-3 text-center text-sm font-bold text-slate-950 hover:bg-yellow-300"
+                  >
+                    Manage Store
+                  </Link>
+
+                  <Link
+                    href={vendorProfile ? `/store/${userId}` : "/vendor-profile"}
+                    className="rounded-xl border border-white/20 px-5 py-3 text-center text-sm font-bold hover:bg-white/10"
+                  >
+                    View Store
+                  </Link>
+
+                </div>
+
+              </div>
+
+              <div className="mt-6 grid gap-3 border-t border-white/10 pt-5 sm:grid-cols-2">
+
+                <div className="rounded-xl bg-slate-950/50 p-4">
+                  <p className="text-sm text-slate-400">
+                    Store management
+                  </p>
+                  <p className="mt-1 font-bold">
+                    Manage your business profile
+                  </p>
+                  <Link
+                    href="/vendor-profile"
+                    className="mt-3 inline-block text-sm font-semibold text-yellow-400 hover:text-yellow-300"
+                  >
+                    Edit profile →
+                  </Link>
+                </div>
+
+                <div className="rounded-xl bg-slate-950/50 p-4">
+                  <p className="text-sm text-slate-400">
+                    Marketplace
+                  </p>
+                  <p className="mt-1 font-bold">
+                    Discover campus products
+                  </p>
+                  <Link
+                    href="/marketplace"
+                    className="mt-3 inline-block text-sm font-semibold text-yellow-400 hover:text-yellow-300"
+                  >
+                    Open marketplace →
+                  </Link>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* BUYER DASHBOARD CARD */}
+
+          {!isVendor && (
+
+            <div className="mb-7 rounded-2xl border border-white/10 bg-slate-900 p-5">
+
+              <p className="text-xs font-bold uppercase tracking-wider text-yellow-400">
+                Student Dashboard
+              </p>
+
+              <h2 className="mt-2 text-xl font-bold">
+                Your campus experience starts here.
+              </h2>
+
+              <p className="mt-2 text-sm leading-6 text-slate-400">
+                Connect with students, discover products and explore opportunities across Nigerian universities.
+              </p>
+
+              <Link
+                href="/marketplace"
+                className="mt-5 inline-block rounded-xl bg-yellow-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-yellow-300"
+              >
+                Explore Marketplace →
+              </Link>
+
+            </div>
+          )}
 
           {/* CREATE POST */}
 
@@ -461,6 +662,12 @@ export default function DashboardPage() {
                 💼 Find opportunities
               </Link>
 
+              {isVendor && (
+                <Link href="/vendor-profile" className="block text-slate-300 hover:text-yellow-400">
+                  🏪 Manage my store
+                </Link>
+              )}
+
             </div>
 
           </div>
@@ -490,8 +697,6 @@ export default function DashboardPage() {
         </Link>
 
       </nav>
-
-      <div className="h-20 lg:hidden" />
 
     </main>
   );
