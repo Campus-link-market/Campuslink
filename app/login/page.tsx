@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -19,19 +18,28 @@ export default function LoginPage() {
     setLoading(true);
     setMessage("");
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
-    setLoading(false);
-
     if (error) {
       setMessage(error.message);
+      setLoading(false);
       return;
     }
 
-    router.push("/dashboard");
+    const accountType = data.user.user_metadata?.account_type;
+
+    setLoading(false);
+
+    if (accountType === "vendor") {
+      router.push("/vendor-profile");
+    } else if (accountType === "buyer") {
+      router.push("/dashboard");
+    } else {
+      router.push("/account-type");
+    }
   }
 
   return (
@@ -61,7 +69,7 @@ export default function LoginPage() {
         <form onSubmit={handleLogin} className="mt-6 space-y-5">
 
           <div>
-            <label htmlFor="email" className="mb-2 block">
+            <label htmlFor="email" className="mb-2 block text-slate-700">
               Email Address
             </label>
 
@@ -72,11 +80,12 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
+              className="w-full rounded-lg border border-slate-300 p-3 text-slate-900"
             />
           </div>
 
           <div>
-            <label htmlFor="password" className="mb-2 block">
+            <label htmlFor="password" className="mb-2 block text-slate-700">
               Password
             </label>
 
@@ -87,6 +96,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
+              className="w-full rounded-lg border border-slate-300 p-3 text-slate-900"
             />
           </div>
 
@@ -102,7 +112,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800"
+            className="w-full rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
           >
             {loading ? "Signing in..." : "Login"}
           </button>

@@ -1,8 +1,8 @@
-
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
 type Product = {
@@ -86,7 +86,7 @@ export default function MarketplacePage() {
   const [form, setForm] = useState(emptyForm);
   const [imageFile, setImageFile] = useState<File | null>(null);
 
-  // Load products and signed-in user
+  // LOAD PRODUCTS AND SIGNED-IN USER
   useEffect(() => {
     let active = true;
 
@@ -119,12 +119,12 @@ export default function MarketplacePage() {
     };
   }, []);
 
-  // Apply selected theme
+  // APPLY SELECTED THEME
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
-  // Search, category filtering and sorting
+  // SEARCH, CATEGORY FILTERING AND SORTING
   const filteredProducts = useMemo(() => {
     let result = products.filter((product) => {
       const matchesCategory =
@@ -156,6 +156,7 @@ export default function MarketplacePage() {
     return result;
   }, [products, category, search, sort]);
 
+  // FAVOURITES
   const toggleFavorite = (id: number) => {
     setFavorites((previous) =>
       previous.includes(id)
@@ -164,7 +165,7 @@ export default function MarketplacePage() {
     );
   };
 
-  // Publish product
+  // PUBLISH PRODUCT
   const addProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage("");
@@ -191,8 +192,13 @@ export default function MarketplacePage() {
     let uploadedImageUrl = form.image_url.trim() || null;
 
     if (imageFile) {
-      const fileExtension = imageFile.name.split(".").pop()?.toLowerCase() || "jpg";
-      const safeExtension = /^[a-z0-9]+$/.test(fileExtension) ? fileExtension : "jpg";
+      const fileExtension =
+        imageFile.name.split(".").pop()?.toLowerCase() || "jpg";
+
+      const safeExtension = /^[a-z0-9]+$/.test(fileExtension)
+        ? fileExtension
+        : "jpg";
+
       const filePath = `${userId}/${Date.now()}-${Math.random()
         .toString(36)
         .slice(2)}.${safeExtension}`;
@@ -259,6 +265,7 @@ export default function MarketplacePage() {
     alert("Your product has been published successfully!");
   };
 
+  // CONTACT SELLER ON WHATSAPP
   const contactSeller = (product: Product) => {
     const phone = normalizeNigerianNumber(
       product.seller_whatsapp || ""
@@ -296,24 +303,26 @@ export default function MarketplacePage() {
         }`}
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
-          <a
+          <Link
             href="/marketplace"
             className="text-2xl font-black tracking-tight"
           >
             <span className="text-blue-600">Campus</span>
             Link<span className="text-blue-600">.</span>
-          </a>
+          </Link>
 
           <div className="hidden items-center gap-7 text-sm font-semibold md:flex">
-            <a href="/dashboard" className="hover:text-blue-500">
+            <Link href="/dashboard" className="hover:text-blue-500">
               Home
-            </a>
-            <a href="/marketplace" className="text-blue-500">
+            </Link>
+
+            <Link href="/marketplace" className="text-blue-500">
               Marketplace
-            </a>
-            <a href="/login" className="hover:text-blue-500">
+            </Link>
+
+            <Link href="/login" className="hover:text-blue-500">
               Account
-            </a>
+            </Link>
           </div>
 
           <div className="flex items-center gap-2">
@@ -385,10 +394,12 @@ export default function MarketplacePage() {
               <p className="text-2xl font-black">24/7</p>
               <p className="text-xs text-slate-400">Campus access</p>
             </div>
+
             <div>
               <p className="text-2xl font-black">Nigeria</p>
               <p className="text-xs text-slate-400">Wide reach</p>
             </div>
+
             <div>
               <p className="text-2xl font-black">Easy</p>
               <p className="text-xs text-slate-400">Seller connection</p>
@@ -405,9 +416,11 @@ export default function MarketplacePage() {
             <p className="mb-2 text-sm font-bold uppercase tracking-widest text-blue-600">
               Explore the community
             </p>
+
             <h2 className="text-3xl font-black md:text-4xl">
               Campus Marketplace
             </h2>
+
             <p className="mt-2 text-sm text-slate-500">
               Discover products from students and campus vendors.
             </p>
@@ -498,7 +511,9 @@ export default function MarketplacePage() {
             }`}
           >
             <div className="mb-4 text-5xl">🛍️</div>
+
             <h3 className="text-xl font-bold">No products found</h3>
+
             <p className="mt-2 text-sm text-slate-500">
               Try another search or publish the first product.
             </p>
@@ -521,61 +536,97 @@ export default function MarketplacePage() {
                     : "border-slate-200 bg-white"
                 }`}
               >
-                <div className="relative flex h-52 items-center justify-center overflow-hidden bg-linear-to-br from-blue-100 to-slate-200">
-                  {product.image_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={product.image_url}
-                      alt={product.name}
-                      className="absolute inset-0 h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-7xl">
-                      {product.emoji || "📦"}
-                    </span>
-                  )}
+                {/* PRODUCT IMAGE AND FAVOURITE */}
 
-                  <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-slate-800">
-                    {product.condition}
-                  </span>
+                <div className="relative">
+                  <Link
+                    href={`/product/${product.id}`}
+                    aria-label={`View ${product.name}`}
+                    className="relative flex h-52 items-center justify-center overflow-hidden bg-linear-to-br from-blue-100 to-slate-200"
+                  >
+                    {product.image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={product.image_url}
+                        alt={product.name}
+                        className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      />
+                    ) : (
+                      <span className="text-7xl">
+                        {product.emoji || "📦"}
+                      </span>
+                    )}
+
+                    <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-slate-800">
+                      {product.condition}
+                    </span>
+                  </Link>
 
                   <button
                     onClick={() => toggleFavorite(product.id)}
                     aria-label="Toggle favourite"
-                    className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-xl shadow-md"
+                    className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-xl shadow-md"
                   >
                     {favorites.includes(product.id) ? "❤️" : "♡"}
                   </button>
                 </div>
+
+                {/* PRODUCT INFORMATION */}
 
                 <div className="p-5">
                   <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
                     {product.category}
                   </p>
 
-                  <h3 className="mt-2 line-clamp-1 text-lg font-bold">
-                    {product.name}
-                  </h3>
+                  <Link href={`/product/${product.id}`}>
+                    <h3 className="mt-2 line-clamp-1 text-lg font-bold hover:text-blue-600">
+                      {product.name}
+                    </h3>
+                  </Link>
 
                   <p className="mt-3 text-2xl font-black text-blue-600">
                     ₦{Number(product.price).toLocaleString("en-NG")}
                   </p>
 
                   <div className="mt-4 border-t border-slate-200/50 pt-4">
-                    <p className="truncate text-sm font-semibold">
+                    <Link
+                      href={`/store/${product.seller_id}`}
+                      className="block truncate text-sm font-bold text-blue-600 hover:underline"
+                    >
                       {product.seller_name}
-                    </p>
+                    </Link>
+
                     <p className="mt-1 line-clamp-1 text-xs text-slate-500">
                       🎓 {product.university}
                     </p>
                   </div>
 
+                  {/* VIEW PRODUCT DETAILS */}
+
+                  <Link
+                    href={`/product/${product.id}`}
+                    className="mt-5 block w-full rounded-xl border border-blue-600 py-3 text-center text-sm font-bold text-blue-600 transition hover:bg-blue-50"
+                  >
+                    View Product Details
+                  </Link>
+
+                  {/* CONTACT SELLER */}
+
                   <button
                     onClick={() => contactSeller(product)}
-                    className="mt-5 w-full rounded-xl bg-green-600 py-3 text-sm font-bold text-white transition hover:bg-green-700"
+                    className="mt-3 w-full rounded-xl bg-green-600 py-3 text-sm font-bold text-white transition hover:bg-green-700"
                   >
                     Contact Seller on WhatsApp
                   </button>
+
+                  {/* VISIT STORE */}
+
+                  <Link
+                    href={`/store/${product.seller_id}`}
+                    className="mt-3 block w-full rounded-xl bg-slate-800 py-3 text-center text-sm font-bold text-white transition hover:bg-slate-700"
+                  >
+                    Visit Seller&apos;s Store
+                  </Link>
                 </div>
               </article>
             ))}
@@ -625,6 +676,7 @@ export default function MarketplacePage() {
                 <p className="text-sm font-bold text-blue-600">
                   CAMPUSLINK SELLER
                 </p>
+
                 <h2 className="mt-1 text-2xl font-black">
                   Publish Product
                 </h2>
@@ -644,6 +696,7 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   Product Name
                 </label>
+
                 <input
                   required
                   value={form.name}
@@ -659,6 +712,7 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   Price (₦)
                 </label>
+
                 <input
                   required
                   type="number"
@@ -677,6 +731,7 @@ export default function MarketplacePage() {
                   <label className="mb-2 block text-sm font-semibold">
                     Category
                   </label>
+
                   <select
                     value={form.category}
                     onChange={(e) =>
@@ -698,6 +753,7 @@ export default function MarketplacePage() {
                   <label className="mb-2 block text-sm font-semibold">
                     Condition
                   </label>
+
                   <select
                     value={form.condition}
                     onChange={(e) =>
@@ -716,6 +772,7 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   University
                 </label>
+
                 <select
                   value={form.university}
                   onChange={(e) =>
@@ -735,6 +792,7 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   WhatsApp Number
                 </label>
+
                 <input
                   required
                   type="tel"
@@ -748,6 +806,7 @@ export default function MarketplacePage() {
                   placeholder="08012345678"
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
                 />
+
                 <p className="mt-1 text-xs text-slate-500">
                   Nigerian number linked to your WhatsApp account.
                 </p>
@@ -757,24 +816,32 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   Upload Product Photo (Optional)
                 </label>
+
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={(e) => {
                     const selectedFile = e.target.files?.[0] || null;
-                    if (selectedFile && selectedFile.size > 5 * 1024 * 1024) {
+
+                    if (
+                      selectedFile &&
+                      selectedFile.size > 5 * 1024 * 1024
+                    ) {
                       alert("Please choose an image smaller than 5 MB.");
                       e.target.value = "";
                       setImageFile(null);
                       return;
                     }
+
                     setImageFile(selectedFile);
+
                     if (selectedFile) {
                       setForm({ ...form, image_url: "" });
                     }
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 text-sm"
                 />
+
                 <p className="mt-1 text-xs text-slate-500">
                   JPG, PNG or WebP. Maximum size: 5 MB.
                   {imageFile ? ` Selected: ${imageFile.name}` : ""}
@@ -785,12 +852,16 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   Or paste an image URL
                 </label>
+
                 <input
                   type="url"
                   value={form.image_url}
                   onChange={(e) => {
                     setForm({ ...form, image_url: e.target.value });
-                    if (e.target.value) setImageFile(null);
+
+                    if (e.target.value) {
+                      setImageFile(null);
+                    }
                   }}
                   placeholder="https://example.com/image.jpg"
                   className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
@@ -801,6 +872,7 @@ export default function MarketplacePage() {
                 <label className="mb-2 block text-sm font-semibold">
                   Product Emoji
                 </label>
+
                 <input
                   value={form.emoji}
                   onChange={(e) =>
