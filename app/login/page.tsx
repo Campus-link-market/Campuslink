@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { supabase } from "@/lib/supabase";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -13,8 +13,9 @@ export default function LoginPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
+  async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     setLoading(true);
     setMessage("");
 
@@ -29,47 +30,95 @@ export default function LoginPage() {
       return;
     }
 
-    const accountType = data.user.user_metadata?.account_type;
+    const user = data.user;
 
-    setLoading(false);
+    const accountType = String(
+      user.user_metadata?.account_type || ""
+    ).toLowerCase();
 
+    // Check whether the vendor has already created a store.
     if (accountType === "vendor") {
-      router.push("/vendor-profile");
-    } else if (accountType === "buyer") {
-      router.push("/dashboard");
-    } else {
-      router.push("/account-type");
+      const { data: vendorProfile, error: profileError } =
+        await supabase
+          .from("vendor_profiles")
+          .select("id")
+          .eq("id", user.id)
+          .maybeSingle();
+
+      if (profileError) {
+        setMessage(
+          "Unable to check your store profile: " +
+            profileError.message
+        );
+        setLoading(false);
+        return;
+      }
+
+      setLoading(false);
+
+      if (vendorProfile) {
+        router.replace("/dashboard");
+      } else {
+        router.replace("/vendor-profile");
+      }
+
+      return;
     }
+
+    // Buyers go directly to the dashboard.
+    if (accountType === "buyer") {
+      setLoading(false);
+      router.replace("/dashboard");
+      return;
+    }
+
+    // Accounts without an account type.
+    setLoading(false);
+    router.replace("/account-type");
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-100 px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-xl">
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#080B18] px-4 py-10">
+
+      {/* Background effects */}
+      <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-purple-600/20 blur-[120px]" />
+
+      <div className="absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-blue-600/20 blur-[120px]" />
+
+      <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/10 bg-white/6 p-8 shadow-2xl backdrop-blur-2xl">
 
         <div className="text-center">
-          <h1 className="text-4xl font-extrabold text-blue-700">
-            CampusLink
+
+          <h1 className="text-4xl font-black tracking-tight text-white">
+            Campus<span className="text-purple-400">Link</span>.
           </h1>
 
-          <p className="mt-2 text-sm text-slate-500">
-            Your campus. Your marketplace. Your community.
+          <p className="mt-3 text-sm tracking-wide text-slate-400">
+            CONNECT. DISCOVER. TRADE. BELONG.
           </p>
+
         </div>
 
-        <div className="mt-8">
-          <h2 className="text-2xl font-bold text-slate-900">
+        <div className="mt-10">
+
+          <h2 className="text-2xl font-bold text-white">
             Welcome Back
           </h2>
 
-          <p className="mt-2 text-sm text-slate-600">
-            Sign in to continue to CampusLink.
+          <p className="mt-2 text-sm text-slate-400">
+            Sign in to your CampusLink account.
           </p>
+
         </div>
 
-        <form onSubmit={handleLogin} className="mt-6 space-y-5">
+        <form onSubmit={handleLogin} className="mt-8 space-y-6">
 
           <div>
-            <label htmlFor="email" className="mb-2 block text-slate-700">
+
+            <label
+              htmlFor="email"
+              className="mb-2 block text-sm font-semibold text-slate-300"
+            >
               Email Address
             </label>
 
@@ -80,12 +129,17 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="w-full rounded-lg border border-slate-300 p-3 text-slate-900"
+              className="w-full rounded-xl border border-white/10 bg-[#11172A] p-4 text-white outline-none transition placeholder:text-slate-500 focus:border-purple-400 focus:ring-2 focus:ring-purple-400/20"
             />
+
           </div>
 
           <div>
-            <label htmlFor="password" className="mb-2 block text-slate-700">
+
+            <label
+              htmlFor="password"
+              className="mb-2 block text-sm font-semibold text-slate-300"
+            >
               Password
             </label>
 
@@ -96,46 +150,55 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              className="w-full rounded-lg border border-slate-300 p-3 text-slate-900"
+              className="w-full rounded-xl border border-white/10 bg-[#11172A] p-4 text-white outline-none transition placeholder:text-slate-500 focus:border-purple-400 focus:ring-2 focus:ring-purple-400/20"
             />
+
           </div>
 
           <div className="text-right">
+
             <Link
               href="/forgot-password"
-              className="text-sm font-medium text-blue-700 hover:underline"
+              className="text-sm font-semibold text-purple-400 hover:text-purple-300"
             >
               Forgot password?
             </Link>
+
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            className="w-full rounded-xl bg-linear-to-r from-purple-600 to-blue-600 px-4 py-4 font-bold text-white shadow-lg shadow-purple-900/30 transition hover:scale-[1.01] hover:from-purple-500 hover:to-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? "Signing in..." : "Login"}
+            {loading ? "Signing in..." : "Sign In →"}
           </button>
 
         </form>
 
         {message && (
-          <p className="mt-4 rounded-lg bg-red-50 p-3 text-center text-sm text-red-700">
+          <div className="mt-5 rounded-xl border border-red-400/20 bg-red-500/10 p-4 text-center text-sm text-red-300">
             {message}
-          </p>
+          </div>
         )}
 
-        <div className="mt-7 border-t border-slate-200 pt-5 text-center">
-          <p className="text-sm text-slate-600">
-            Don&apos;t have an account?{" "}
+        <div className="mt-8 border-t border-white/10 pt-6 text-center">
+
+          <p className="text-sm text-slate-400">
+            Don&apos;t have an account?
             <Link
               href="/register"
-              className="font-semibold text-blue-700 hover:underline"
+              className="font-bold text-purple-400 hover:text-purple-300"
             >
               Create Account
             </Link>
           </p>
+
         </div>
+
+        <p className="mt-8 text-center text-xs tracking-wider text-slate-600">
+          YOUR CAMPUS. YOUR COMMUNITY. YOUR FUTURE.
+        </p>
 
       </div>
     </main>

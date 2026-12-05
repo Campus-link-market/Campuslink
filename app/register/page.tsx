@@ -1,127 +1,10 @@
-
 "use client";
 
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-
-const UNIVERSITIES = [
-  "Abia State University",
-  "Adamawa State University",
-  "Adekunle Ajasin University",
-  "Adeleke University",
-  "Afe Babalola University",
-  "Ahmadu Bello University",
-  "Ajayi Crowther University",
-  "Akwa Ibom State University",
-  "Alex Ekwueme Federal University",
-  "Ambrose Alli University",
-  "American University of Nigeria",
-  "Anchor University",
-  "Arthur Jarvis University",
-  "Augustine University",
-  "Babcock University",
-  "Bauchi State University",
-  "Bayero University Kano",
-  "Bells University of Technology",
-  "Benue State University",
-  "Bingham University",
-  "Bowen University",
-  "Caleb University",
-  "Caritas University",
-  "Chrisland University",
-  "Chukwuemeka Odumegwu Ojukwu University",
-  "Clifford University",
-  "Coal City University",
-  "Covenant University",
-  "Crawford University",
-  "Crescent University",
-  "Delta State University",
-  "Ebonyi State University",
-  "Edo State University",
-  "Edwin Clark University",
-  "Ekiti State University",
-  "Elizade University",
-  "Enugu State University of Science and Technology",
-  "Federal University of Agriculture, Abeokuta",
-  "Federal University of Technology, Akure",
-  "Federal University of Technology, Minna",
-  "Federal University of Technology, Owerri",
-  "Federal University, Dutse",
-  "Federal University, Dutsin-Ma",
-  "Federal University, Gashua",
-  "Federal University, Kashere",
-  "Federal University, Lafia",
-  "Federal University, Lokoja",
-  "Federal University, Otuoke",
-  "Federal University, Wukari",
-  "Fountain University",
-  "Godfrey Okoye University",
-  "Gregory University",
-  "Hallmark University",
-  "Hezekiah University",
-  "Ibrahim Badamasi Babangida University",
-  "Igbinedion University",
-  "Imo State University",
-  "Joseph Ayo Babalola University",
-  "Kaduna State University",
-  "Kano University of Science and Technology",
-  "Kebbi State University of Science and Technology",
-  "Kings University",
-  "KolaDaisi University",
-  "Kwara State University",
-  "Lagos State University",
-  "Landmark University",
-  "Lead City University",
-  "Madonna University",
-  "McPherson University",
-  "Michael Okpara University of Agriculture",
-  "Nasarawa State University",
-  "Niger Delta University",
-  "Nigerian Army University, Biu",
-  "Nigerian Maritime University",
-  "Nile University of Nigeria",
-  "Nnamdi Azikiwe University",
-  "Novena University",
-  "Obafemi Awolowo University",
-  "Oduduwa University",
-  "Ondo State University of Science and Technology",
-  "Osun State University",
-  "Pan-Atlantic University",
-  "Paul University",
-  "Plateau State University",
-  "Redeemer's University",
-  "Renaissance University",
-  "Rhema University",
-  "Ritman University",
-  "Rivers State University",
-  "Salem University",
-  "Southwestern University",
-  "Spiritan University",
-  "Summit University",
-  "Tai Solarin University of Education",
-  "Tansian University",
-  "Taraba State University",
-  "University of Abuja",
-  "University of Benin",
-  "University of Calabar",
-  "University of Ibadan",
-  "University of Ilorin",
-  "University of Jos",
-  "University of Lagos",
-  "University of Maiduguri",
-  "University of Nigeria, Nsukka",
-  "University of Port Harcourt",
-  "University of Uyo",
-  "Usmanu Danfodiyo University",
-  "Veritas University",
-  "Wellspring University",
-  "Wesley University",
-  "Western Delta University",
-  "Yobe State University",
-  "Other"
-];
+import InstitutionSelect from "@/components/InstitutionSelect";
 
 function Icon({ d }: { d: string }) {
   return (
@@ -143,7 +26,6 @@ const ICONS = {
   user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   mail: "M4 4h16v16H4zM4 6l8 7 8-7",
   lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
-  cap: "M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5",
 };
 
 const FEATURES = [
@@ -165,6 +47,12 @@ export default function RegisterPage() {
 
   async function handleRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
+    if (!university) {
+      setMessage("Please select your institution.");
+      return;
+    }
+
     setLoading(true);
     setMessage("");
 
@@ -187,6 +75,7 @@ export default function RegisterPage() {
     }
 
     setMessage("Account created! Check your email, then log in.");
+
     setTimeout(() => router.push("/login"), 1500);
   }
 
@@ -286,30 +175,13 @@ export default function RegisterPage() {
             </label>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-white">
-                Select Your University
-              </label>
-
-              <label className={fieldClass}>
-                <Icon d={ICONS.cap} />
-                <input
-                  className={inputClass}
-                  list="university-list"
-                  placeholder="Type to search your university..."
-                  value={university}
-                  onChange={(e) => setUniversity(e.target.value)}
-                  required
-                />
-
-                <datalist id="university-list">
-                  {UNIVERSITIES.map((u) => (
-                    <option key={u} value={u} />
-                  ))}
-                </datalist>
-              </label>
+              <InstitutionSelect
+                value={university}
+                onChange={setUniversity}
+              />
 
               <p className="mt-2 text-xs text-white/60">
-                Start typing your university name to find it.
+                Search for your university, polytechnic or college of education.
               </p>
             </div>
 

@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
 type Product = {
-  id: number;
+  id: string | number;
   name: string;
   price: number;
   category: string;
@@ -14,13 +13,13 @@ type Product = {
   seller_name: string;
   seller_whatsapp: string | null;
   university: string;
-  condition: string;
-  emoji: string;
+  condition: string | null;
+  emoji: string | null;
   image_url: string | null;
   created_at: string;
 };
 
-const categories = [
+const CATEGORIES = [
   "All",
   "Electronics",
   "Fashion",
@@ -31,122 +30,108 @@ const categories = [
   "Other",
 ];
 
-const universities = [
-  "Nnamdi Azikiwe University",
-  "University of Nigeria",
-  "University of Lagos",
-  "University of Ibadan",
-  "University of Benin",
-  "University of Port Harcourt",
-  "University of Abuja",
-  "Ahmadu Bello University",
-  "Obafemi Awolowo University",
-  "Federal University of Technology Owerri",
-  "Lagos State University",
-  "Delta State University",
-  "Federal University of Technology Akure",
-  "University of Calabar",
-  "University of Uyo",
-  "Other",
-];
-
-const emptyForm = {
-  name: "",
-  price: "",
-  category: "Electronics",
-  university: "Nnamdi Azikiwe University",
-  condition: "New",
-  emoji: "📦",
-  image_url: "",
-  seller_whatsapp: "",
-};
-
-function normalizeNigerianNumber(value: string) {
-  const digits = value.replace(/\D/g, "");
-
-  if (digits.startsWith("234")) return digits;
-  if (digits.startsWith("0")) return "234" + digits.slice(1);
-
-  return digits;
-}
-
 export default function MarketplacePage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [publishing, setPublishing] = useState(false);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState("newest");
-  const [favorites, setFavorites] = useState<number[]>([]);
-  const [showForm, setShowForm] = useState(false);
-  const [theme, setTheme] = useState("light");
-  const [userId, setUserId] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
+  const [darkMode, setDarkMode] = useState(true);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [error, setError] = useState("");
 
-  const [form, setForm] = useState(emptyForm);
-  const [imageFile, setImageFile] = useState<File | null>(null);
-
-  // LOAD PRODUCTS AND SIGNED-IN USER
   useEffect(() => {
-    let active = true;
+    const savedTheme = localStorage.getItem("campuslink-theme");
+    if (savedTheme) setDarkMode(savedTheme === "dark");
 
-    const loadMarketplace = async () => {
-      const [productResult, authResult] = await Promise.all([
-        supabase
-          .from("products")
-          .select("*")
-          .order("created_at", { ascending: false }),
-
-        supabase.auth.getUser(),
-      ]);
-
-      if (!active) return;
-
-      if (productResult.error) {
-        setErrorMessage(productResult.error.message);
-      } else {
-        setProducts((productResult.data || []) as Product[]);
+    const savedFavorites = localStorage.getItem("campuslink-favorites");
+    if (savedFavorites) {
+      try {
+        setFavorites(JSON.parse(savedFavorites));
+      } catch {
+        setFavorites([]);
       }
+    }
 
-      setUserId(authResult.data.user?.id || "");
-      setLoading(false);
-    };
-
-    void loadMarketplace();
-
-    return () => {
-      active = false;
-    };
+    loadProducts();
   }, []);
 
-  // APPLY SELECTED THEME
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
+  async function loadProducts() {
+    setLoading(true);
+    setError("");
 
-  // SEARCH, CATEGORY FILTERING AND SORTING
+    const { data, error } = await supabase
+      .from("products")
+      .select(
+        "id, name, price, category, seller_id, seller_name, seller_whatsapp, university, condition, emoji, image_url, created_at"
+      )
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Marketplace error:", error.message);
+      setError("Unable to load products. Please try again.");
+      setProducts([]);
+    } else {
+      setProducts((data || []) as Product[]);
+    }
+
+    setLoading(false);
+  }
+
+  function toggleTheme() {
+    const nextTheme = !darkMode;
+    setDarkMode(nextTheme);
+    localStorage.setItem(
+      "campuslink-theme",
+      nextTheme ? "dark" : "light"
+    );
+  }
+
+  function toggleFavorite(id: string | number) {
+    const productId = String(id);
+
+    const updated = favorites.includes(productId)
+      ? favorites.filter((item) => item !== productId)
+      : [...favorites, productId];
+
+    setFavorites(updated);
+    localStorage.setItem(
+      "campuslink-favorites",
+      JSON.stringify(updated)
+    );
+  }
+
   const filteredProducts = useMemo(() => {
-    let result = products.filter((product) => {
-      const matchesCategory =
-        category === "All" || product.category === category;
+    let result = [...products];
 
-      const searchText = search.toLowerCase().trim();
+    if (category !== "All") {
+      result = result.filter(
+        (product) =>
+          product.category?.toLowerCase() === category.toLowerCase()
+      );
+    }
 
-      const matchesSearch =
-        product.name.toLowerCase().includes(searchText) ||
-        product.category.toLowerCase().includes(searchText) ||
-        product.university.toLowerCase().includes(searchText) ||
-        product.seller_name.toLowerCase().includes(searchText);
+    if (search.trim()) {
+      const term = search.toLowerCase();
 
-      return matchesCategory && matchesSearch;
-    });
+      result = result.filter((product) =>
+        [
+          product.name,
+          product.category,
+          product.seller_name,
+          product.university,
+        ]
+          .filter(Boolean)
+          .some((value) => value!.toLowerCase().includes(term))
+      );
+    }
 
     if (sort === "low") {
-      result = [...result].sort((a, b) => a.price - b.price);
+      result.sort((a, b) => Number(a.price) - Number(b.price));
     } else if (sort === "high") {
-      result = [...result].sort((a, b) => b.price - a.price);
+      result.sort((a, b) => Number(b.price) - Number(a.price));
     } else {
-      result = [...result].sort(
+      result.sort(
         (a, b) =>
           new Date(b.created_at).getTime() -
           new Date(a.created_at).getTime()
@@ -156,770 +141,389 @@ export default function MarketplacePage() {
     return result;
   }, [products, category, search, sort]);
 
-  // FAVOURITES
-  const toggleFavorite = (id: number) => {
-    setFavorites((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
-    );
-  };
-
-  // PUBLISH PRODUCT
-  const addProduct = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMessage("");
-
-    if (!userId) {
-      alert("Please log in before publishing a product.");
+  function contactSeller(product: Product) {
+    if (!product.seller_whatsapp) {
+      alert("This seller has not added a WhatsApp number yet.");
       return;
     }
 
-    if (!form.name.trim() || !form.price || Number(form.price) <= 0) {
-      alert("Enter a valid product name and price.");
-      return;
+    let phone = product.seller_whatsapp.replace(/\D/g, "");
+
+    if (phone.startsWith("0")) {
+      phone = "234" + phone.substring(1);
+    } else if (phone.startsWith("234")) {
+      // Already in Nigerian international format.
+    } else {
+      phone = "234" + phone;
     }
 
-    const whatsapp = normalizeNigerianNumber(form.seller_whatsapp);
-
-    if (!/^234[789][01]\d{8}$/.test(whatsapp)) {
-      alert("Enter a valid Nigerian WhatsApp number, e.g. 08012345678.");
-      return;
-    }
-
-    setPublishing(true);
-
-    let uploadedImageUrl = form.image_url.trim() || null;
-
-    if (imageFile) {
-      const fileExtension =
-        imageFile.name.split(".").pop()?.toLowerCase() || "jpg";
-
-      const safeExtension = /^[a-z0-9]+$/.test(fileExtension)
-        ? fileExtension
-        : "jpg";
-
-      const filePath = `${userId}/${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2)}.${safeExtension}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from("product-images")
-        .upload(filePath, imageFile, {
-          cacheControl: "3600",
-          upsert: false,
-          contentType: imageFile.type || "image/jpeg",
-        });
-
-      if (uploadError) {
-        setPublishing(false);
-        setErrorMessage(uploadError.message);
-        alert("Image upload failed: " + uploadError.message);
-        return;
-      }
-
-      const { data: publicUrlData } = supabase.storage
-        .from("product-images")
-        .getPublicUrl(filePath);
-
-      uploadedImageUrl = publicUrlData.publicUrl;
-    }
-
-    const { data: authData } = await supabase.auth.getUser();
-
-    const payload = {
-      name: form.name.trim(),
-      price: Number(form.price),
-      category: form.category,
-      university: form.university,
-      condition: form.condition,
-      emoji: form.emoji || "📦",
-      image_url: uploadedImageUrl,
-      seller_id: userId,
-      seller_name:
-        authData.user?.user_metadata?.full_name ||
-        authData.user?.email ||
-        "CampusLink Seller",
-      seller_whatsapp: whatsapp,
-    };
-
-    const { data, error } = await supabase
-      .from("products")
-      .insert(payload)
-      .select()
-      .single();
-
-    setPublishing(false);
-
-    if (error) {
-      setErrorMessage(error.message);
-      alert("Publishing failed: " + error.message);
-      return;
-    }
-
-    setProducts((previous) => [data as Product, ...previous]);
-    setForm(emptyForm);
-    setImageFile(null);
-    setShowForm(false);
-
-    alert("Your product has been published successfully!");
-  };
-
-  // CONTACT SELLER ON WHATSAPP
-  const contactSeller = (product: Product) => {
-    const phone = normalizeNigerianNumber(
-      product.seller_whatsapp || ""
+    const message = encodeURIComponent(
+      `Hello ${product.seller_name}, I saw your product "${product.name}" on CampusLink. Is it still available?`
     );
 
-    if (!/^234[789][01]\d{8}$/.test(phone)) {
-      alert("This seller has not provided a valid WhatsApp number.");
-      return;
-    }
+    window.open(
+      `https://wa.me/${phone}?text=${message}`,
+      "_blank"
+    );
+  }
 
-    const message = `Hello, I saw your ${product.name} on CampusLink. Is it still available?`;
+  const page = darkMode
+    ? "min-h-screen bg-[#090d18] text-white"
+    : "min-h-screen bg-gray-50 text-gray-900";
 
-    const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  const card = darkMode
+    ? "bg-[#111827] border-gray-800"
+    : "bg-white border-gray-200";
 
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
+  const muted = darkMode ? "text-gray-400" : "text-gray-500";
 
-  const dark = theme === "dark";
+  const input = darkMode
+    ? "bg-[#111827] border-gray-700 text-white placeholder-gray-500"
+    : "bg-white border-gray-200 text-gray-900 placeholder-gray-400";
 
   return (
-    <main
-      className={`min-h-screen transition-colors duration-300 ${
-        dark
-          ? "bg-slate-950 text-white"
-          : "bg-slate-50 text-slate-900"
-      }`}
-    >
+    <main className={page}>
       {/* NAVIGATION */}
-
       <nav
         className={`sticky top-0 z-40 border-b backdrop-blur-xl ${
-          dark
-            ? "border-slate-800 bg-slate-950/95"
-            : "border-slate-200 bg-white/95"
+          darkMode
+            ? "bg-[#090d18]/90 border-gray-800"
+            : "bg-white/90 border-gray-200"
         }`}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
-          <Link
-            href="/marketplace"
-            className="text-2xl font-black tracking-tight"
-          >
-            <span className="text-blue-600">Campus</span>
-            Link<span className="text-blue-600">.</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+          <Link href="/dashboard" className="flex items-center gap-2">
+            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-black text-white text-xl">
+              C
+            </div>
+
+            <div>
+              <h1 className="font-black text-xl tracking-tight">
+                Campus<span className="text-blue-500">Link</span>
+              </h1>
+              <p className={`text-[10px] tracking-widest ${muted}`}>
+                MARKETPLACE
+              </p>
+            </div>
           </Link>
 
-          <div className="hidden items-center gap-7 text-sm font-semibold md:flex">
-            <Link href="/dashboard" className="hover:text-blue-500">
-              Home
-            </Link>
-
-            <Link href="/marketplace" className="text-blue-500">
-              Marketplace
-            </Link>
-
-            <Link href="/login" className="hover:text-blue-500">
-              Account
-            </Link>
-          </div>
-
           <div className="flex items-center gap-2">
-            <select
-              value={theme}
-              onChange={(e) => setTheme(e.target.value)}
-              aria-label="Select theme"
-              className={`rounded-lg border px-2 py-2 text-sm ${
-                dark
-                  ? "border-slate-700 bg-slate-900"
-                  : "border-slate-200 bg-white"
+            <Link
+              href="/dashboard"
+              className={`hidden sm:block px-4 py-2 rounded-xl text-sm font-medium ${
+                darkMode
+                  ? "hover:bg-gray-800"
+                  : "hover:bg-gray-100"
               }`}
             >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
+              Dashboard
+            </Link>
 
             <button
-              onClick={() => setShowForm(true)}
-              className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700"
+              onClick={toggleTheme}
+              className={`w-10 h-10 rounded-xl border ${
+                darkMode
+                  ? "border-gray-700 hover:bg-gray-800"
+                  : "border-gray-200 hover:bg-gray-100"
+              }`}
+              aria-label="Toggle theme"
             >
-              + Sell Product
+              {darkMode ? "☀️" : "🌙"}
             </button>
           </div>
         </div>
       </nav>
 
-      {/* HERO */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        {/* HERO */}
+        <section className="mb-8">
+          <div className="rounded-3xl bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-800 p-7 sm:p-10 relative overflow-hidden">
+            <div className="absolute -right-10 -top-16 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
 
-      <section className="relative overflow-hidden bg-linear-to-br from-slate-950 via-blue-950 to-slate-900 px-5 py-20 text-white">
-        <div className="absolute -right-20 -top-32 h-96 w-96 rounded-full bg-blue-500/20 blur-3xl" />
-        <div className="absolute -bottom-40 left-20 h-80 w-80 rounded-full bg-indigo-500/20 blur-3xl" />
+            <div className="relative z-10 max-w-2xl">
+              <span className="inline-block text-xs font-bold tracking-widest text-blue-100 bg-white/15 px-3 py-2 rounded-full mb-4">
+                THE CAMPUS MARKETPLACE
+              </span>
 
-        <div className="relative mx-auto max-w-7xl">
-          <span className="mb-5 inline-block rounded-full border border-blue-400/30 bg-blue-400/10 px-4 py-2 text-xs font-bold uppercase tracking-widest text-blue-300">
-            The CampusLink Marketplace
-          </span>
+              <h2 className="text-3xl sm:text-5xl font-black leading-tight text-white">
+                Discover. Buy.
+                <br />
+                Sell. Connect.
+              </h2>
 
-          <h1 className="max-w-3xl text-4xl font-black leading-tight md:text-6xl">
-            Discover. Buy. Sell.
-            <span className="block text-blue-400">
-              Everything Campus.
-            </span>
-          </h1>
+              <p className="text-blue-100 mt-4 max-w-lg text-sm sm:text-base">
+                Find products from students and trusted campus vendors
+                across Nigerian institutions.
+              </p>
 
-          <p className="mt-6 max-w-xl text-base leading-7 text-slate-300 md:text-lg">
-            Find what you need, discover student businesses and
-            connect with campus vendors across Nigerian universities.
-          </p>
+              <div className="flex flex-wrap gap-3 mt-7">
+                <Link
+                  href="/sell"
+                  className="bg-white text-blue-700 font-bold px-6 py-3 rounded-xl hover:bg-blue-50 transition"
+                >
+                  + Sell a product
+                </Link>
 
-          <div className="mt-9 flex flex-wrap gap-4">
-            <button
-              onClick={() => setShowForm(true)}
-              className="rounded-xl bg-blue-600 px-7 py-3.5 font-bold hover:bg-blue-500"
-            >
-              Start Selling
-            </button>
-
-            <a
-              href="#products"
-              className="rounded-xl border border-white/30 px-7 py-3.5 font-bold hover:bg-white/10"
-            >
-              Explore Products
-            </a>
-          </div>
-
-          <div className="mt-12 grid max-w-xl grid-cols-3 gap-5 border-t border-white/10 pt-7">
-            <div>
-              <p className="text-2xl font-black">24/7</p>
-              <p className="text-xs text-slate-400">Campus access</p>
-            </div>
-
-            <div>
-              <p className="text-2xl font-black">Nigeria</p>
-              <p className="text-xs text-slate-400">Wide reach</p>
-            </div>
-
-            <div>
-              <p className="text-2xl font-black">Easy</p>
-              <p className="text-xs text-slate-400">Seller connection</p>
+                <Link
+                  href="/dashboard"
+                  className="border border-white/40 text-white font-semibold px-6 py-3 rounded-xl hover:bg-white/10 transition"
+                >
+                  Explore CampusLink
+                </Link>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* MARKETPLACE */}
-
-      <section id="products" className="mx-auto max-w-7xl px-5 py-14">
-        <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="mb-2 text-sm font-bold uppercase tracking-widest text-blue-600">
-              Explore the community
-            </p>
-
-            <h2 className="text-3xl font-black md:text-4xl">
-              Campus Marketplace
-            </h2>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Discover products from students and campus vendors.
+        {/* STATISTICS */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-8">
+          <div className={`rounded-2xl border p-4 ${card}`}>
+            <p className={`text-xs ${muted}`}>Products listed</p>
+            <p className="text-2xl font-black mt-1">
+              {products.length}
             </p>
           </div>
 
-          <p className="text-sm font-semibold text-slate-500">
-            {filteredProducts.length} products found
-          </p>
-        </div>
+          <div className={`rounded-2xl border p-4 ${card}`}>
+            <p className={`text-xs ${muted}`}>Categories</p>
+            <p className="text-2xl font-black mt-1">
+              {CATEGORIES.length - 1}
+            </p>
+          </div>
+
+          <div className={`hidden sm:block rounded-2xl border p-4 ${card}`}>
+            <p className={`text-xs ${muted}`}>Your favourites</p>
+            <p className="text-2xl font-black mt-1">
+              {favorites.length}
+            </p>
+          </div>
+        </section>
 
         {/* SEARCH AND SORT */}
+        <section className="mb-6">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex-1 relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2">
+                🔍
+              </span>
 
-        <div
-          className={`mb-7 flex flex-col gap-3 rounded-2xl border p-4 md:flex-row ${
-            dark
-              ? "border-slate-800 bg-slate-900"
-              : "border-slate-200 bg-white"
-          }`}
-        >
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search products, sellers or universities..."
-            className={`min-w-0 flex-1 rounded-xl border px-4 py-3 outline-none focus:border-blue-500 ${
-              dark
-                ? "border-slate-700 bg-slate-950 text-white"
-                : "border-slate-200 bg-slate-50"
-            }`}
-          />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search products, sellers or institutions..."
+                className={`w-full border rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-blue-500 ${input}`}
+              />
+            </div>
 
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className={`rounded-xl border px-4 py-3 ${
-              dark
-                ? "border-slate-700 bg-slate-950"
-                : "border-slate-200 bg-white"
-            }`}
-          >
-            <option value="newest">Newest first</option>
-            <option value="low">Price: Low to High</option>
-            <option value="high">Price: High to Low</option>
-          </select>
-        </div>
-
-        {/* CATEGORY FILTERS */}
-
-        <div className="mb-9 flex gap-2 overflow-x-auto pb-3">
-          {categories.map((item) => (
-            <button
-              key={item}
-              onClick={() => setCategory(item)}
-              className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-semibold ${
-                category === item
-                  ? "bg-blue-600 text-white"
-                  : dark
-                    ? "bg-slate-800 text-slate-300"
-                    : "bg-white text-slate-600 hover:bg-blue-50"
-              }`}
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className={`border rounded-2xl px-4 py-4 outline-none focus:border-blue-500 ${input}`}
             >
-              {item}
-            </button>
-          ))}
-        </div>
-
-        {/* ERROR MESSAGE */}
-
-        {errorMessage && (
-          <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-700">
-            {errorMessage}
-          </div>
-        )}
-
-        {/* PRODUCT LIST */}
-
-        {loading ? (
-          <div className="py-20 text-center">
-            <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
-            <p className="text-slate-500">Loading marketplace...</p>
-          </div>
-        ) : filteredProducts.length === 0 ? (
-          <div
-            className={`rounded-3xl border py-20 text-center ${
-              dark
-                ? "border-slate-800 bg-slate-900"
-                : "border-slate-200 bg-white"
-            }`}
-          >
-            <div className="mb-4 text-5xl">🛍️</div>
-
-            <h3 className="text-xl font-bold">No products found</h3>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Try another search or publish the first product.
-            </p>
+              <option value="newest">Newest first</option>
+              <option value="low">Lowest price</option>
+              <option value="high">Highest price</option>
+            </select>
 
             <button
-              onClick={() => setShowForm(true)}
-              className="mt-6 rounded-xl bg-blue-600 px-6 py-3 font-bold text-white"
+              onClick={loadProducts}
+              className="px-5 py-3 rounded-2xl bg-blue-600 text-white font-semibold hover:bg-blue-700"
             >
-              Add a Product
+              ↻ Refresh
             </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filteredProducts.map((product) => (
-              <article
-                key={product.id}
-                className={`group overflow-hidden rounded-2xl border transition duration-300 hover:-translate-y-1 hover:shadow-xl ${
-                  dark
-                    ? "border-slate-800 bg-slate-900"
-                    : "border-slate-200 bg-white"
+        </section>
+
+        {/* CATEGORIES */}
+        <section className="mb-8">
+          <div className="flex gap-2 overflow-x-auto pb-2">
+            {CATEGORIES.map((item) => (
+              <button
+                key={item}
+                onClick={() => setCategory(item)}
+                className={`whitespace-nowrap px-5 py-2.5 rounded-full text-sm font-semibold transition ${
+                  category === item
+                    ? "bg-blue-600 text-white"
+                    : darkMode
+                    ? "bg-gray-800 text-gray-300 hover:bg-gray-700"
+                    : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"
                 }`}
               >
-                {/* PRODUCT IMAGE AND FAVOURITE */}
+                {item}
+              </button>
+            ))}
+          </div>
+        </section>
 
-                <div className="relative">
+        {/* PRODUCT SECTION */}
+        <section>
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h2 className="text-2xl font-black">
+                {category === "All" ? "Explore products" : category}
+              </h2>
+
+              <p className={`text-sm mt-1 ${muted}`}>
+                {filteredProducts.length} products found
+              </p>
+            </div>
+
+            <Link
+              href="/sell"
+              className="text-blue-500 font-semibold text-sm"
+            >
+              Sell on CampusLink →
+            </Link>
+          </div>
+
+          {loading ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {Array.from({ length: 8 }).map((_, index) => (
+                <div
+                  key={index}
+                  className={`h-72 rounded-2xl border animate-pulse ${card}`}
+                />
+              ))}
+            </div>
+          ) : error ? (
+            <div className={`rounded-2xl border p-8 text-center ${card}`}>
+              <p className="text-red-500 mb-4">{error}</p>
+              <button
+                onClick={loadProducts}
+                className="bg-blue-600 text-white px-5 py-3 rounded-xl"
+              >
+                Try again
+              </button>
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className={`rounded-3xl border p-12 text-center ${card}`}>
+              <div className="text-5xl mb-4">🛍️</div>
+
+              <h3 className="text-xl font-bold">
+                No products found
+              </h3>
+
+              <p className={`text-sm mt-2 ${muted}`}>
+                Try another search or select a different category.
+              </p>
+
+              <button
+                onClick={() => {
+                  setSearch("");
+                  setCategory("All");
+                }}
+                className="mt-5 bg-blue-600 text-white px-6 py-3 rounded-xl font-semibold"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {filteredProducts.map((product) => (
+                <article
+                  key={product.id}
+                  className={`group rounded-2xl border overflow-hidden transition hover:-translate-y-1 hover:shadow-xl ${card}`}
+                >
+                  {/* PRODUCT IMAGE */}
                   <Link
-                    href={`/product/${product.id}`}
-                    aria-label={`View ${product.name}`}
-                    className="relative flex h-52 items-center justify-center overflow-hidden bg-linear-to-br from-blue-100 to-slate-200"
+                    href={`/store/${product.seller_id}`}
+                    className="block relative"
                   >
-                    {product.image_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={product.image_url}
-                        alt={product.name}
-                        className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                      />
-                    ) : (
-                      <span className="text-7xl">
-                        {product.emoji || "📦"}
-                      </span>
-                    )}
+                    <div className="h-44 sm:h-52 bg-gray-200 dark:bg-gray-800 flex items-center justify-center overflow-hidden">
+                      {product.image_url ? (
+                        <img
+                          src={product.image_url}
+                          alt={product.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                        />
+                      ) : (
+                        <span className="text-6xl">
+                          {product.emoji || "🛍️"}
+                        </span>
+                      )}
+                    </div>
 
-                    <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-slate-800">
-                      {product.condition}
+                    <span className="absolute top-3 left-3 text-xs font-semibold bg-black/70 text-white px-3 py-1.5 rounded-full">
+                      {product.category}
                     </span>
                   </Link>
 
+                  {/* FAVOURITE */}
                   <button
                     onClick={() => toggleFavorite(product.id)}
-                    aria-label="Toggle favourite"
-                    className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white text-xl shadow-md"
-                  >
-                    {favorites.includes(product.id) ? "❤️" : "♡"}
-                  </button>
-                </div>
+                    className="absolute"
+                    style={{ display: "none" }}
+                  />
 
-                {/* PRODUCT INFORMATION */}
+                  <div className="p-3 sm:p-4">
+                    <div className="flex justify-between items-start gap-2">
+                      <Link
+                        href={`/store/${product.seller_id}`}
+                        className="font-bold text-sm sm:text-base line-clamp-2 hover:text-blue-500"
+                      >
+                        {product.name}
+                      </Link>
 
-                <div className="p-5">
-                  <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
-                    {product.category}
-                  </p>
+                      <button
+                        onClick={() => toggleFavorite(product.id)}
+                        className="text-xl shrink-0"
+                        aria-label="Toggle favourite"
+                      >
+                        {favorites.includes(String(product.id))
+                          ? "❤️"
+                          : "♡"}
+                      </button>
+                    </div>
 
-                  <Link href={`/product/${product.id}`}>
-                    <h3 className="mt-2 line-clamp-1 text-lg font-bold hover:text-blue-600">
-                      {product.name}
-                    </h3>
-                  </Link>
-
-                  <p className="mt-3 text-2xl font-black text-blue-600">
-                    ₦{Number(product.price).toLocaleString("en-NG")}
-                  </p>
-
-                  <div className="mt-4 border-t border-slate-200/50 pt-4">
-                    <Link
-                      href={`/store/${product.seller_id}`}
-                      className="block truncate text-sm font-bold text-blue-600 hover:underline"
-                    >
-                      {product.seller_name}
-                    </Link>
-
-                    <p className="mt-1 line-clamp-1 text-xs text-slate-500">
-                      🎓 {product.university}
+                    <p className="text-blue-500 font-black text-lg mt-2">
+                      ₦{Number(product.price).toLocaleString("en-NG")}
                     </p>
+
+                    <p className={`text-xs mt-2 ${muted}`}>
+                      {product.condition || "Condition not specified"}
+                    </p>
+
+                    <div className={`border-t mt-3 pt-3 ${darkMode ? "border-gray-800" : "border-gray-100"}`}>
+                      <Link
+                        href={`/store/${product.seller_id}`}
+                        className="block text-xs font-semibold hover:text-blue-500 truncate"
+                      >
+                        {product.seller_name || "CampusLink seller"}
+                      </Link>
+
+                      <p className={`text-xs mt-1 truncate ${muted}`}>
+                        📍 {product.university || "Institution not specified"}
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={() => contactSeller(product)}
+                      className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl py-3 text-sm font-bold transition"
+                    >
+                      Contact Seller
+                    </button>
                   </div>
-
-                  {/* VIEW PRODUCT DETAILS */}
-
-                  <Link
-                    href={`/product/${product.id}`}
-                    className="mt-5 block w-full rounded-xl border border-blue-600 py-3 text-center text-sm font-bold text-blue-600 transition hover:bg-blue-50"
-                  >
-                    View Product Details
-                  </Link>
-
-                  {/* CONTACT SELLER */}
-
-                  <button
-                    onClick={() => contactSeller(product)}
-                    className="mt-3 w-full rounded-xl bg-green-600 py-3 text-sm font-bold text-white transition hover:bg-green-700"
-                  >
-                    Contact Seller on WhatsApp
-                  </button>
-
-                  {/* VISIT STORE */}
-
-                  <Link
-                    href={`/store/${product.seller_id}`}
-                    className="mt-3 block w-full rounded-xl bg-slate-800 py-3 text-center text-sm font-bold text-white transition hover:bg-slate-700"
-                  >
-                    Visit Seller&apos;s Store
-                  </Link>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* SELLER PROMOTION */}
-
-      <section className="mx-auto max-w-7xl px-5 pb-16">
-        <div className="relative overflow-hidden rounded-3xl bg-linear-to-r from-blue-700 to-indigo-900 p-8 text-white md:p-14">
-          <div className="relative z-10 max-w-2xl">
-            <p className="text-sm font-bold uppercase tracking-widest text-blue-200">
-              Grow your campus business
-            </p>
-
-            <h2 className="mt-4 text-3xl font-black md:text-5xl">
-              Your next customer could be on CampusLink.
-            </h2>
-
-            <p className="mt-5 leading-7 text-blue-100">
-              Showcase your products, reach students and grow your
-              business within the university community.
-            </p>
-
-            <button
-              onClick={() => setShowForm(true)}
-              className="mt-8 rounded-xl bg-white px-7 py-3.5 font-bold text-blue-700 hover:bg-blue-50"
-            >
-              Publish a Product
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* PUBLISH PRODUCT MODAL */}
-
-      {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4">
-          <div
-            className={`my-auto w-full max-w-lg rounded-3xl p-6 shadow-2xl md:p-8 ${
-              dark ? "bg-slate-900 text-white" : "bg-white text-slate-900"
-            }`}
-          >
-            <div className="mb-6 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-bold text-blue-600">
-                  CAMPUSLINK SELLER
-                </p>
-
-                <h2 className="mt-1 text-2xl font-black">
-                  Publish Product
-                </h2>
-              </div>
-
-              <button
-                onClick={() => setShowForm(false)}
-                className="text-2xl text-slate-500"
-                aria-label="Close form"
-              >
-                ×
-              </button>
+                </article>
+              ))}
             </div>
+          )}
+        </section>
 
-            <form onSubmit={addProduct} className="space-y-4">
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Product Name
-                </label>
+        {/* FOOTER */}
+        <footer className={`mt-16 border-t py-8 text-center ${darkMode ? "border-gray-800" : "border-gray-200"}`}>
+          <h3 className="font-black text-xl">
+            Campus<span className="text-blue-500">Link</span>
+          </h3>
 
-                <input
-                  required
-                  value={form.name}
-                  onChange={(e) =>
-                    setForm({ ...form, name: e.target.value })
-                  }
-                  placeholder="e.g. HP Laptop"
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
-                />
-              </div>
+          <p className={`text-xs mt-2 ${muted}`}>
+            CONNECT. DISCOVER. TRADE. BELONG.
+          </p>
 
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Price (₦)
-                </label>
-
-                <input
-                  required
-                  type="number"
-                  min="1"
-                  value={form.price}
-                  onChange={(e) =>
-                    setForm({ ...form, price: e.target.value })
-                  }
-                  placeholder="Enter price"
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Category
-                  </label>
-
-                  <select
-                    value={form.category}
-                    onChange={(e) =>
-                      setForm({ ...form, category: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-3"
-                  >
-                    {categories
-                      .filter((item) => item !== "All")
-                      .map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">
-                    Condition
-                  </label>
-
-                  <select
-                    value={form.condition}
-                    onChange={(e) =>
-                      setForm({ ...form, condition: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-3"
-                  >
-                    <option>New</option>
-                    <option>Used</option>
-                    <option>Fairly Used</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  University
-                </label>
-
-                <select
-                  value={form.university}
-                  onChange={(e) =>
-                    setForm({ ...form, university: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-3"
-                >
-                  {universities.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  WhatsApp Number
-                </label>
-
-                <input
-                  required
-                  type="tel"
-                  value={form.seller_whatsapp}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      seller_whatsapp: e.target.value,
-                    })
-                  }
-                  placeholder="08012345678"
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
-                />
-
-                <p className="mt-1 text-xs text-slate-500">
-                  Nigerian number linked to your WhatsApp account.
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Upload Product Photo (Optional)
-                </label>
-
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    const selectedFile = e.target.files?.[0] || null;
-
-                    if (
-                      selectedFile &&
-                      selectedFile.size > 5 * 1024 * 1024
-                    ) {
-                      alert("Please choose an image smaller than 5 MB.");
-                      e.target.value = "";
-                      setImageFile(null);
-                      return;
-                    }
-
-                    setImageFile(selectedFile);
-
-                    if (selectedFile) {
-                      setForm({ ...form, image_url: "" });
-                    }
-                  }}
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 text-sm"
-                />
-
-                <p className="mt-1 text-xs text-slate-500">
-                  JPG, PNG or WebP. Maximum size: 5 MB.
-                  {imageFile ? ` Selected: ${imageFile.name}` : ""}
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Or paste an image URL
-                </label>
-
-                <input
-                  type="url"
-                  value={form.image_url}
-                  onChange={(e) => {
-                    setForm({ ...form, image_url: e.target.value });
-
-                    if (e.target.value) {
-                      setImageFile(null);
-                    }
-                  }}
-                  placeholder="https://example.com/image.jpg"
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3 outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Product Emoji
-                </label>
-
-                <input
-                  value={form.emoji}
-                  onChange={(e) =>
-                    setForm({ ...form, emoji: e.target.value })
-                  }
-                  placeholder="📦"
-                  className="w-full rounded-xl border border-slate-300 bg-transparent px-4 py-3"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={publishing}
-                className="w-full rounded-xl bg-blue-600 py-4 font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {publishing ? "Publishing..." : "Publish Product"}
-              </button>
-
-              <p className="text-center text-xs text-slate-500">
-                Your product will appear in the CampusLink marketplace.
-              </p>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* FOOTER */}
-
-      <footer
-        className={`border-t px-5 py-8 text-center ${
-          dark
-            ? "border-slate-800 bg-slate-950"
-            : "border-slate-200 bg-white"
-        }`}
-      >
-        <p className="text-lg font-black">
-          <span className="text-blue-600">Campus</span>Link.
-        </p>
-
-        <p className="mt-2 text-xs text-slate-500">
-          CONNECT. DISCOVER. TRADE. BELONG.
-        </p>
-
-        <p className="mt-4 text-xs text-slate-500">
-          © 2026 CampusLink. All rights reserved.
-        </p>
-      </footer>
+          <p className={`text-xs mt-4 ${muted}`}>
+            © 2026 CampusLink. All rights reserved.
+          </p>
+        </footer>
+      </div>
     </main>
   );
 }
