@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+/* eslint-disable @next/next/no-img-element */
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
@@ -19,7 +21,7 @@ type Product = {
   created_at: string;
 };
 
-const CATEGORIES = [
+const categories = [
   "All",
   "Electronics",
   "Fashion",
@@ -33,320 +35,331 @@ const CATEGORIES = [
 export default function MarketplacePage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState("newest");
-  const [darkMode, setDarkMode] = useState(true);
+
   const [favorites, setFavorites] = useState<string[]>([]);
-  const [error, setError] = useState("");
+  const [darkMode, setDarkMode] = useState(false);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
 
+  // Load saved preferences
   useEffect(() => {
-    const savedTheme = localStorage.getItem("campuslink-theme");
-    if (savedTheme) setDarkMode(savedTheme === "dark");
-
-    const savedFavorites = localStorage.getItem("campuslink-favorites");
-    if (savedFavorites) {
+    const timer = window.setTimeout(() => {
       try {
-        setFavorites(JSON.parse(savedFavorites));
-      } catch {
-        setFavorites([]);
+        const savedTheme = localStorage.getItem("campuslink-theme");
+        const savedFavorites = localStorage.getItem(
+          "campuslink-favorites"
+        );
+
+        if (savedTheme) {
+          setDarkMode(savedTheme === "dark");
+        }
+
+        if (savedFavorites) {
+          const parsed = JSON.parse(savedFavorites);
+
+          if (Array.isArray(parsed)) {
+            setFavorites(parsed.map(String));
+          }
+        }
+      } catch (err) {
+        console.error("Could not load saved preferences:", err);
       }
+
+      setPreferencesLoaded(true);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Save preferences
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+
+    localStorage.setItem(
+      "campuslink-theme",
+      darkMode ? "dark" : "light"
+    );
+
+    localStorage.setItem(
+      "campuslink-favorites",
+      JSON.stringify(favorites)
+    );
+  }, [darkMode, favorites, preferencesLoaded]);
+
+  // Load marketplace products
+  useEffect(() => {
+    let active = true;
+
+    async function loadProducts() {
+      setLoading(true);
+      setError("");
+
+      const { data, error: fetchError } = await supabase
+        .from("products")
+        .select(
+          "id, name, price, category, seller_id, seller_name, seller_whatsapp, university, condition, emoji, image_url, created_at"
+        )
+        .order("created_at", { ascending: false });
+
+      if (!active) return;
+
+      if (fetchError) {
+        console.error("Marketplace error:", fetchError.message);
+        setError(fetchError.message);
+        setProducts([]);
+      } else {
+        setProducts((data || []) as Product[]);
+      }
+
+      setLoading(false);
     }
 
     loadProducts();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  async function loadProducts() {
-    setLoading(true);
-    setError("");
+  // Filter products
+  const filteredProducts = products
+    .filter((product) => {
+      const matchesCategory =
+        category === "All" ||
+        product.category?.toLowerCase() === category.toLowerCase();
 
-    const { data, error } = await supabase
-      .from("products")
-      .select(
-        "id, name, price, category, seller_id, seller_name, seller_whatsapp, university, condition, emoji, image_url, created_at"
-      )
-      .order("created_at", { ascending: false });
+      const searchText = search.toLowerCase();
 
-    if (error) {
-      console.error("Marketplace error:", error.message);
-      setError("Unable to load products. Please try again.");
-      setProducts([]);
-    } else {
-      setProducts((data || []) as Product[]);
-    }
+      const matchesSearch =
+        product.name?.toLowerCase().includes(searchText) ||
+        product.category?.toLowerCase().includes(searchText) ||
+        product.seller_name?.toLowerCase().includes(searchText) ||
+        product.university?.toLowerCase().includes(searchText);
 
-    setLoading(false);
-  }
+      return matchesCategory && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sort === "low") {
+        return Number(a.price) - Number(b.price);
+      }
 
-  function toggleTheme() {
-    const nextTheme = !darkMode;
-    setDarkMode(nextTheme);
-    localStorage.setItem(
-      "campuslink-theme",
-      nextTheme ? "dark" : "light"
-    );
-  }
+      if (sort === "high") {
+        return Number(b.price) - Number(a.price);
+      }
 
+      return (
+        new Date(b.created_at).getTime() -
+        new Date(a.created_at).getTime()
+      );
+    });
+
+  // Toggle favourite
   function toggleFavorite(id: string | number) {
     const productId = String(id);
 
-    const updated = favorites.includes(productId)
-      ? favorites.filter((item) => item !== productId)
-      : [...favorites, productId];
-
-    setFavorites(updated);
-    localStorage.setItem(
-      "campuslink-favorites",
-      JSON.stringify(updated)
+    setFavorites((previous) =>
+      previous.includes(productId)
+        ? previous.filter((item) => item !== productId)
+        : [...previous, productId]
     );
   }
 
-  const filteredProducts = useMemo(() => {
-    let result = [...products];
+  // Format Nigerian WhatsApp number
+  function getWhatsAppNumber(number: string | null) {
+    if (!number) return "";
 
-    if (category !== "All") {
-      result = result.filter(
-        (product) =>
-          product.category?.toLowerCase() === category.toLowerCase()
-      );
+    let cleaned = number.replace(/\D/g, "");
+
+    if (cleaned.startsWith("0")) {
+      cleaned = "234" + cleaned.substring(1);
+    } else if (cleaned.startsWith("234")) {
+      // Already has Nigerian country code
+    } else if (cleaned.length === 10) {
+      cleaned = "234" + cleaned;
     }
 
-    if (search.trim()) {
-      const term = search.toLowerCase();
+    return cleaned;
+  }
 
-      result = result.filter((product) =>
-        [
-          product.name,
-          product.category,
-          product.seller_name,
-          product.university,
-        ]
-          .filter(Boolean)
-          .some((value) => value!.toLowerCase().includes(term))
-      );
-    }
+  function whatsappLink(product: Product) {
+    const number = getWhatsAppNumber(product.seller_whatsapp);
 
-    if (sort === "low") {
-      result.sort((a, b) => Number(a.price) - Number(b.price));
-    } else if (sort === "high") {
-      result.sort((a, b) => Number(b.price) - Number(a.price));
-    } else {
-      result.sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() -
-          new Date(a.created_at).getTime()
-      );
-    }
-
-    return result;
-  }, [products, category, search, sort]);
-
-  function contactSeller(product: Product) {
-    if (!product.seller_whatsapp) {
-      alert("This seller has not added a WhatsApp number yet.");
-      return;
-    }
-
-    let phone = product.seller_whatsapp.replace(/\D/g, "");
-
-    if (phone.startsWith("0")) {
-      phone = "234" + phone.substring(1);
-    } else if (phone.startsWith("234")) {
-      // Already in Nigerian international format.
-    } else {
-      phone = "234" + phone;
-    }
+    if (!number) return "#";
 
     const message = encodeURIComponent(
-      `Hello ${product.seller_name}, I saw your product "${product.name}" on CampusLink. Is it still available?`
+      `Hello, I saw your ${product.name} on CampusLink. Is it still available?`
     );
 
-    window.open(
-      `https://wa.me/${phone}?text=${message}`,
-      "_blank"
-    );
+    return `https://wa.me/${number}?text=${message}`;
   }
 
-  const page = darkMode
-    ? "min-h-screen bg-[#090d18] text-white"
+  const pageStyle = darkMode
+    ? "min-h-screen bg-gray-950 text-white"
     : "min-h-screen bg-gray-50 text-gray-900";
 
-  const card = darkMode
-    ? "bg-[#111827] border-gray-800"
-    : "bg-white border-gray-200";
-
-  const muted = darkMode ? "text-gray-400" : "text-gray-500";
-
-  const input = darkMode
-    ? "bg-[#111827] border-gray-700 text-white placeholder-gray-500"
-    : "bg-white border-gray-200 text-gray-900 placeholder-gray-400";
+  const cardStyle = darkMode
+    ? "border border-gray-800 bg-gray-900"
+    : "border border-gray-200 bg-white";
 
   return (
-    <main className={page}>
+    <main className={pageStyle}>
       {/* NAVIGATION */}
       <nav
-        className={`sticky top-0 z-40 border-b backdrop-blur-xl ${
+        className={`sticky top-0 z-40 border-b ${
           darkMode
-            ? "bg-[#090d18]/90 border-gray-800"
-            : "bg-white/90 border-gray-200"
+            ? "border-gray-800 bg-gray-950"
+            : "border-gray-200 bg-white"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-          <Link href="/dashboard" className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-black text-white text-xl">
-              C
-            </div>
-
-            <div>
-              <h1 className="font-black text-xl tracking-tight">
-                Campus<span className="text-blue-500">Link</span>
-              </h1>
-              <p className={`text-[10px] tracking-widest ${muted}`}>
-                MARKETPLACE
-              </p>
-            </div>
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
+          <Link href="/dashboard" className="text-xl font-black">
+            Campus<span className="text-blue-600">Link</span>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <Link
-              href="/dashboard"
-              className={`hidden sm:block px-4 py-2 rounded-xl text-sm font-medium ${
-                darkMode
-                  ? "hover:bg-gray-800"
-                  : "hover:bg-gray-100"
-              }`}
+              href="/socialfeed"
+              className="hidden text-sm font-semibold sm:block"
             >
-              Dashboard
+              Social Feed
             </Link>
 
             <button
-              onClick={toggleTheme}
-              className={`w-10 h-10 rounded-xl border ${
+              onClick={() => setDarkMode(!darkMode)}
+              className={`rounded-full px-4 py-2 text-sm font-semibold ${
                 darkMode
-                  ? "border-gray-700 hover:bg-gray-800"
-                  : "border-gray-200 hover:bg-gray-100"
+                  ? "bg-gray-800 text-white"
+                  : "bg-gray-100 text-gray-800"
               }`}
-              aria-label="Toggle theme"
             >
-              {darkMode ? "☀️" : "🌙"}
+              {darkMode ? "☀️ Light" : "🌙 Dark"}
             </button>
+
+            <Link
+              href="/dashboard"
+              className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white"
+            >
+              Dashboard
+            </Link>
           </div>
         </div>
       </nav>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      <div className="mx-auto max-w-7xl px-4 py-8">
         {/* HERO */}
-        <section className="mb-8">
-          <div className="rounded-3xl bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-800 p-7 sm:p-10 relative overflow-hidden">
-            <div className="absolute -right-10 -top-16 w-64 h-64 rounded-full bg-white/10 blur-2xl" />
+        <section className="mb-8 overflow-hidden rounded-3xl bg-linear-to-r from-blue-900 via-blue-700 to-indigo-700 p-7 text-white md:p-12">
+          <div className="max-w-2xl">
+            <p className="mb-3 text-sm font-bold uppercase tracking-widest text-blue-200">
+              CampusLink Marketplace
+            </p>
 
-            <div className="relative z-10 max-w-2xl">
-              <span className="inline-block text-xs font-bold tracking-widest text-blue-100 bg-white/15 px-3 py-2 rounded-full mb-4">
-                THE CAMPUS MARKETPLACE
-              </span>
+            <h1 className="mb-4 text-3xl font-black md:text-5xl">
+              Discover. Buy. Sell. Connect.
+            </h1>
 
-              <h2 className="text-3xl sm:text-5xl font-black leading-tight text-white">
-                Discover. Buy.
-                <br />
-                Sell. Connect.
-              </h2>
+            <p className="mb-7 max-w-xl text-sm leading-7 text-blue-100 md:text-base">
+              Find products around your campus, discover student businesses
+              and connect with trusted sellers across Nigeria.
+            </p>
 
-              <p className="text-blue-100 mt-4 max-w-lg text-sm sm:text-base">
-                Find products from students and trusted campus vendors
-                across Nigerian institutions.
-              </p>
+            <div className="flex flex-wrap gap-3">
+              <Link
+                href="/sell"
+                className="rounded-xl bg-white px-6 py-3 font-bold text-blue-800 transition hover:bg-blue-50"
+              >
+                + Sell a Product
+              </Link>
 
-              <div className="flex flex-wrap gap-3 mt-7">
-                <Link
-                  href="/sell"
-                  className="bg-white text-blue-700 font-bold px-6 py-3 rounded-xl hover:bg-blue-50 transition"
-                >
-                  + Sell a product
-                </Link>
-
-                <Link
-                  href="/dashboard"
-                  className="border border-white/40 text-white font-semibold px-6 py-3 rounded-xl hover:bg-white/10 transition"
-                >
-                  Explore CampusLink
-                </Link>
-              </div>
+              <a
+                href="#products"
+                className="rounded-xl border border-white/40 px-6 py-3 font-bold text-white transition hover:bg-white/10"
+              >
+                Explore Products
+              </a>
             </div>
           </div>
         </section>
 
         {/* STATISTICS */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-8">
-          <div className={`rounded-2xl border p-4 ${card}`}>
-            <p className={`text-xs ${muted}`}>Products listed</p>
-            <p className="text-2xl font-black mt-1">
+        <section className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-3">
+          <div className={`${cardStyle} rounded-2xl p-5`}>
+            <p className="text-sm text-gray-500">Products available</p>
+            <h2 className="mt-2 text-3xl font-black">
               {products.length}
-            </p>
+            </h2>
           </div>
 
-          <div className={`rounded-2xl border p-4 ${card}`}>
-            <p className={`text-xs ${muted}`}>Categories</p>
-            <p className="text-2xl font-black mt-1">
-              {CATEGORIES.length - 1}
-            </p>
-          </div>
-
-          <div className={`hidden sm:block rounded-2xl border p-4 ${card}`}>
-            <p className={`text-xs ${muted}`}>Your favourites</p>
-            <p className="text-2xl font-black mt-1">
+          <div className={`${cardStyle} rounded-2xl p-5`}>
+            <p className="text-sm text-gray-500">Your favourites</p>
+            <h2 className="mt-2 text-3xl font-black">
               {favorites.length}
-            </p>
+            </h2>
+          </div>
+
+          <div className={`${cardStyle} col-span-2 rounded-2xl p-5 md:col-span-1`}>
+            <p className="text-sm text-gray-500">Marketplace</p>
+            <h2 className="mt-2 text-xl font-black text-blue-600">
+              Across Nigeria
+            </h2>
           </div>
         </section>
 
-        {/* SEARCH AND SORT */}
-        <section className="mb-6">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="flex-1 relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2">
-                🔍
-              </span>
+        {/* SEARCH */}
+        <section className={`${cardStyle} mb-6 rounded-2xl p-5`}>
+          <label className="mb-3 block text-sm font-bold">
+            Search the marketplace
+          </label>
 
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products, sellers or institutions..."
-                className={`w-full border rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-blue-500 ${input}`}
-              />
-            </div>
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search products, sellers or institutions..."
+            className={`w-full rounded-xl border px-4 py-4 outline-none transition focus:border-blue-500 ${
+              darkMode
+                ? "border-gray-700 bg-gray-800 text-white"
+                : "border-gray-200 bg-gray-50 text-gray-900"
+            }`}
+          />
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-gray-500">
+              Showing {filteredProducts.length} products
+            </p>
 
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
-              className={`border rounded-2xl px-4 py-4 outline-none focus:border-blue-500 ${input}`}
+              className={`rounded-xl border px-4 py-3 text-sm outline-none ${
+                darkMode
+                  ? "border-gray-700 bg-gray-800"
+                  : "border-gray-200 bg-white"
+              }`}
             >
               <option value="newest">Newest first</option>
-              <option value="low">Lowest price</option>
-              <option value="high">Highest price</option>
+              <option value="low">Price: Low to High</option>
+              <option value="high">Price: High to Low</option>
             </select>
-
-            <button
-              onClick={loadProducts}
-              className="px-5 py-3 rounded-2xl bg-blue-600 text-white font-semibold hover:bg-blue-700"
-            >
-              ↻ Refresh
-            </button>
           </div>
         </section>
 
         {/* CATEGORIES */}
         <section className="mb-8">
-          <div className="flex gap-2 overflow-x-auto pb-2">
-            {CATEGORIES.map((item) => (
+          <div className="flex flex-wrap gap-2">
+            {categories.map((item) => (
               <button
                 key={item}
                 onClick={() => setCategory(item)}
-                className={`whitespace-nowrap px-5 py-2.5 rounded-full text-sm font-semibold transition ${
+                className={`rounded-full px-5 py-2.5 text-sm font-bold transition ${
                   category === item
                     ? "bg-blue-600 text-white"
                     : darkMode
-                    ? "bg-gray-800 text-gray-300 hover:bg-gray-700"
-                    : "bg-white border border-gray-200 text-gray-600 hover:bg-gray-100"
+                      ? "bg-gray-800 text-gray-300 hover:bg-gray-700"
+                      : "bg-white text-gray-700 hover:bg-blue-50"
                 }`}
               >
                 {item}
@@ -355,56 +368,49 @@ export default function MarketplacePage() {
           </div>
         </section>
 
-        {/* PRODUCT SECTION */}
-        <section>
-          <div className="flex items-center justify-between mb-5">
+        {/* PRODUCTS */}
+        <section id="products">
+          <div className="mb-6 flex items-center justify-between">
             <div>
-              <h2 className="text-2xl font-black">
-                {category === "All" ? "Explore products" : category}
-              </h2>
-
-              <p className={`text-sm mt-1 ${muted}`}>
-                {filteredProducts.length} products found
+              <h2 className="text-2xl font-black">Explore Products</h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Find what you need around your campus.
               </p>
             </div>
 
-            <Link
-              href="/sell"
-              className="text-blue-500 font-semibold text-sm"
+            <button
+              onClick={() => window.location.reload()}
+              className="rounded-xl border border-gray-300 px-4 py-2 text-sm font-bold transition hover:bg-gray-100 hover:text-gray-900"
             >
-              Sell on CampusLink →
-            </Link>
+              ↻ Refresh
+            </button>
           </div>
 
-          {loading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {Array.from({ length: 8 }).map((_, index) => (
-                <div
-                  key={index}
-                  className={`h-72 rounded-2xl border animate-pulse ${card}`}
-                />
-              ))}
+          {loading && (
+            <div className="rounded-2xl border border-gray-200 p-12 text-center">
+              <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+              <p className="text-gray-500">Loading marketplace...</p>
             </div>
-          ) : error ? (
-            <div className={`rounded-2xl border p-8 text-center ${card}`}>
-              <p className="text-red-500 mb-4">{error}</p>
-              <button
-                onClick={loadProducts}
-                className="bg-blue-600 text-white px-5 py-3 rounded-xl"
-              >
-                Try again
-              </button>
+          )}
+
+          {!loading && error && (
+            <div className="rounded-2xl border border-red-300 bg-red-50 p-6 text-center text-red-700">
+              <h3 className="font-bold">Unable to load products</h3>
+              <p className="mt-2 text-sm">{error}</p>
+              <p className="mt-2 text-sm">
+                Check your Supabase products table and permissions.
+              </p>
             </div>
-          ) : filteredProducts.length === 0 ? (
-            <div className={`rounded-3xl border p-12 text-center ${card}`}>
-              <div className="text-5xl mb-4">🛍️</div>
+          )}
 
-              <h3 className="text-xl font-bold">
-                No products found
-              </h3>
-
-              <p className={`text-sm mt-2 ${muted}`}>
-                Try another search or select a different category.
+          {!loading && !error && filteredProducts.length === 0 && (
+            <div
+              className={`${cardStyle} rounded-2xl px-5 py-16 text-center`}
+            >
+              <div className="mb-4 text-5xl">🛍️</div>
+              <h3 className="text-xl font-black">No products found</h3>
+              <p className="mt-2 text-sm text-gray-500">
+                Try another search or category.
               </p>
 
               <button
@@ -412,114 +418,160 @@ export default function MarketplacePage() {
                   setSearch("");
                   setCategory("All");
                 }}
-                className="mt-5 bg-blue-600 text-white px-6 py-3 rounded-xl font-semibold"
+                className="mt-5 rounded-xl bg-blue-600 px-6 py-3 font-bold text-white"
               >
                 Clear filters
               </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {filteredProducts.map((product) => (
-                <article
-                  key={product.id}
-                  className={`group rounded-2xl border overflow-hidden transition hover:-translate-y-1 hover:shadow-xl ${card}`}
-                >
-                  {/* PRODUCT IMAGE */}
-                  <Link
-                    href={`/store/${product.seller_id}`}
-                    className="block relative"
+          )}
+
+          {!loading && !error && filteredProducts.length > 0 && (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {filteredProducts.map((product) => {
+                const isFavorite = favorites.includes(String(product.id));
+
+                return (
+                  <article
+                    key={product.id}
+                    className={`${cardStyle} group overflow-hidden rounded-2xl transition duration-300 hover:-translate-y-1 hover:shadow-xl`}
                   >
-                    <div className="h-44 sm:h-52 bg-gray-200 dark:bg-gray-800 flex items-center justify-center overflow-hidden">
-                      {product.image_url ? (
-                        <img
-                          src={product.image_url}
-                          alt={product.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                        />
-                      ) : (
-                        <span className="text-6xl">
-                          {product.emoji || "🛍️"}
+                    {/* PRODUCT IMAGE */}
+                    <Link href={`/store/${product.seller_id}`}>
+                      <div
+                        className={`relative flex h-56 items-center justify-center overflow-hidden ${
+                          darkMode ? "bg-gray-800" : "bg-gray-100"
+                        }`}
+                      >
+                        {product.image_url ? (
+                          <img
+                            src={product.image_url}
+                            alt={product.name}
+                            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                          />
+                        ) : (
+                          <span className="text-7xl">
+                            {product.emoji || "🛍️"}
+                          </span>
+                        )}
+
+                        <span className="absolute left-3 top-3 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white">
+                          {product.category}
                         </span>
-                      )}
-                    </div>
+                      </div>
+                    </Link>
 
-                    <span className="absolute top-3 left-3 text-xs font-semibold bg-black/70 text-white px-3 py-1.5 rounded-full">
-                      {product.category}
-                    </span>
-                  </Link>
+                    <div className="p-4">
+                      <div className="mb-3 flex items-start justify-between gap-2">
+                        <Link
+                          href={`/store/${product.seller_id}`}
+                          className="min-w-0 flex-1"
+                        >
+                          <h3 className="line-clamp-2 text-lg font-black transition hover:text-blue-600">
+                            {product.name}
+                          </h3>
+                        </Link>
 
-                  {/* FAVOURITE */}
-                  <button
-                    onClick={() => toggleFavorite(product.id)}
-                    className="absolute"
-                    style={{ display: "none" }}
-                  />
+                        <button
+                          onClick={() => toggleFavorite(product.id)}
+                          aria-label={
+                            isFavorite
+                              ? "Remove from favourites"
+                              : "Add to favourites"
+                          }
+                          className="shrink-0 text-2xl transition hover:scale-110"
+                        >
+                          {isFavorite ? "❤️" : "🤍"}
+                        </button>
+                      </div>
 
-                  <div className="p-3 sm:p-4">
-                    <div className="flex justify-between items-start gap-2">
-                      <Link
-                        href={`/store/${product.seller_id}`}
-                        className="font-bold text-sm sm:text-base line-clamp-2 hover:text-blue-500"
-                      >
-                        {product.name}
-                      </Link>
-
-                      <button
-                        onClick={() => toggleFavorite(product.id)}
-                        className="text-xl shrink-0"
-                        aria-label="Toggle favourite"
-                      >
-                        {favorites.includes(String(product.id))
-                          ? "❤️"
-                          : "♡"}
-                      </button>
-                    </div>
-
-                    <p className="text-blue-500 font-black text-lg mt-2">
-                      ₦{Number(product.price).toLocaleString("en-NG")}
-                    </p>
-
-                    <p className={`text-xs mt-2 ${muted}`}>
-                      {product.condition || "Condition not specified"}
-                    </p>
-
-                    <div className={`border-t mt-3 pt-3 ${darkMode ? "border-gray-800" : "border-gray-100"}`}>
-                      <Link
-                        href={`/store/${product.seller_id}`}
-                        className="block text-xs font-semibold hover:text-blue-500 truncate"
-                      >
-                        {product.seller_name || "CampusLink seller"}
-                      </Link>
-
-                      <p className={`text-xs mt-1 truncate ${muted}`}>
-                        📍 {product.university || "Institution not specified"}
+                      <p className="mb-3 text-xl font-black text-blue-600">
+                        ₦{Number(product.price || 0).toLocaleString("en-NG")}
                       </p>
-                    </div>
 
-                    <button
-                      onClick={() => contactSeller(product)}
-                      className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl py-3 text-sm font-bold transition"
-                    >
-                      Contact Seller
-                    </button>
-                  </div>
-                </article>
-              ))}
+                      <div className="mb-4 space-y-2 text-sm text-gray-500">
+                        <p>
+                          <span className="mr-2">👤</span>
+                          {product.seller_name || "CampusLink Seller"}
+                        </p>
+
+                        <p>
+                          <span className="mr-2">🎓</span>
+                          {product.university || "Institution not specified"}
+                        </p>
+
+                        {product.condition && (
+                          <p>
+                            <span className="mr-2">📦</span>
+                            {product.condition}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link
+                          href={`/store/${product.seller_id}`}
+                          className={`rounded-xl border py-3 text-center text-sm font-bold transition ${
+                            darkMode
+                              ? "border-gray-700 hover:bg-gray-800"
+                              : "border-gray-200 hover:bg-gray-50"
+                          }`}
+                        >
+                          View Store
+                        </Link>
+
+                        {product.seller_whatsapp ? (
+                          <a
+                            href={whatsappLink(product)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-xl bg-green-600 py-3 text-center text-sm font-bold text-white transition hover:bg-green-700"
+                          >
+                            WhatsApp
+                          </a>
+                        ) : (
+                          <span className="rounded-xl bg-gray-400 py-3 text-center text-sm font-bold text-white">
+                            No Contact
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
 
-        {/* FOOTER */}
-        <footer className={`mt-16 border-t py-8 text-center ${darkMode ? "border-gray-800" : "border-gray-200"}`}>
-          <h3 className="font-black text-xl">
-            Campus<span className="text-blue-500">Link</span>
-          </h3>
+        {/* SELLER CTA */}
+        <section className="mt-12 rounded-3xl bg-gray-900 p-8 text-center text-white md:p-12">
+          <h2 className="text-2xl font-black md:text-3xl">
+            Have something to sell?
+          </h2>
 
-          <p className={`text-xs mt-2 ${muted}`}>
+          <p className="mx-auto mt-3 max-w-xl text-sm leading-7 text-gray-300">
+            Reach students across Nigeria. Create your listing and let
+            potential buyers discover your products on CampusLink.
+          </p>
+
+          <Link
+            href="/sell"
+            className="mt-6 inline-block rounded-xl bg-blue-600 px-8 py-4 font-bold text-white transition hover:bg-blue-700"
+          >
+            Start Selling
+          </Link>
+        </section>
+
+        {/* FOOTER */}
+        <footer className="mt-12 border-t border-gray-300 py-8 text-center">
+          <p className="font-black">
+            Campus<span className="text-blue-600">Link</span>
+          </p>
+
+          <p className="mt-2 text-xs text-gray-500">
             CONNECT. DISCOVER. TRADE. BELONG.
           </p>
 
-          <p className={`text-xs mt-4 ${muted}`}>
+          <p className="mt-3 text-xs text-gray-500">
             © 2026 CampusLink. All rights reserved.
           </p>
         </footer>
