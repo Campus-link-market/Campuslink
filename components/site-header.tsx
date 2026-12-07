@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -16,7 +16,7 @@ const navigation = [
   { name: "My Profile", href: "/profile", icon: "◎" },
 ];
 
-export default function SiteHeader() {
+function SiteHeaderContent() {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
@@ -221,5 +221,12 @@ export default function SiteHeader() {
         </div>
       )}
     </header>
+  );
+}
+export default function SiteHeader() {
+  return (
+    <Suspense fallback={null}>
+      <SiteHeaderContent />
+    </Suspense>
   );
 }

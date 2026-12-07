@@ -5,28 +5,23 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type ChangeEvent,
+  type FormEvent,
 } from "react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
 type Post = {
   id: number;
   user_id: string;
   display_name: string;
-  university: string;
+  university: string | null;
   content: string;
+  media_type: string | null;
+  media_url: string | null;
+  media_path: string | null;
   created_at: string;
-  media_type?: string | null;
-  media_url?: string | null;
-  media_path?: string | null;
-};
-
-type Like = {
-  post_id: number;
-  user_id: string;
+  likes_count?: number;
+  comments_count?: number;
 };
 
 type Comment = {
@@ -48,360 +43,390 @@ type FriendRequest = {
   id: string;
   requester_id: string;
   receiver_id: string;
-  status: "pending" | "accepted" | "rejected";
-  created_at: string;
+  status: string;
 };
 
 type FeedTab = "For You" | "Friends" | "News";
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const SAVED_KEY = "campuslink_saved_posts";
 
-function FeedVideo({ src }: { src: string }) {
+function timeAgo(date: string) {
+  const seconds = Math.floor(
+    (Date.now() - new Date(date).getTime()) / 1000
+  );
+
+  if (seconds < 60) return "Just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function Avatar({ name }: { name: string }) {
+  return (
+    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-sm font-bold text-white">
+      {(name || "C").charAt(0).toUpperCase()}
+    </div>
+  );
+}
+
+function VideoPost({
+  url,
+  active,
+}: {
+  url: string;
+  active: boolean;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
-
     if (!video) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
-            void video
-              .play()
-              .then(() => setPlaying(true))
-              .catch(() => setPlaying(false));
-          } else {
-            video.pause();
-            setPlaying(false);
-          }
-        });
-      },
-      { threshold: [0, 0.65, 1] }
-    );
-
-    observer.observe(video);
-
-    return () => {
-      observer.disconnect();
-      video.pause();
-    };
-  }, []);
-
-  function togglePlayback() {
-    const video = videoRef.current;
-
-    if (!video) return;
-
-    if (video.paused) {
-      void video.play()
-        .then(() => setPlaying(true))
-        .catch(() => setPlaying(false));
+    if (active) {
+      void video.play().catch(() => {
+        setPlaying(false);
+      });
     } else {
       video.pause();
-      setPlaying(false);
     }
-  }
+  }, [active]);
 
   return (
-    <div className="relative h-[70svh] min-h-112.5 max-h-187.5 w-full overflow-hidden bg-black sm:h-[75svh]">
+    <div className="relative h-full w-full bg-black">
       <video
         ref={videoRef}
-        src={src}
-        muted={muted}
+        src={url}
+        className="h-full w-full object-contain"
         loop
         playsInline
-        preload="metadata"
-        onClick={togglePlayback}
-        className="h-full w-full object-contain"
+        muted={muted}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onClick={() => {
+          const video = videoRef.current;
+          if (!video) return;
+
+          if (video.paused) {
+            void video.play();
+          } else {
+            video.pause();
+          }
+        }}
       />
 
-      <div className="absolute right-4 top-4 flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={() => setMuted((value) => !value)}
-          className="rounded-full bg-black/70 px-4 py-3 text-sm font-bold text-white"
-        >
-          {muted ? "🔇" : "🔊"}
-        </button>
+      <button
+        onClick={() => setMuted((value) => !value)}
+        className="absolute right-4 top-4 rounded-full bg-black/50 px-4 py-2 text-sm text-white"
+      >
+        {muted ? "Unmute" : "Mute"}
+      </button>
 
+      {!playing && (
         <button
-          type="button"
-          onClick={togglePlayback}
-          className="rounded-full bg-black/70 px-4 py-3 text-sm font-bold text-white"
+          onClick={() => void videoRef.current?.play()}
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/50 p-5 text-3xl text-white"
         >
-          {playing ? "Ⅱ" : "▶"}
+          ▶
         </button>
-      </div>
+      )}
     </div>
   );
 }
 
 export default function SocialFeedPage() {
-  const router = useRouter();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [userId, setUserId] = useState("");
+  const [displayName, setDisplayName] = useState("CampusLink Student");
+  const [university, setUniversity] = useState("");
 
   const [posts, setPosts] = useState<Post[]>([]);
-  const [content, setContent] = useState("");
-
-  const [userId, setUserId] = useState("");
-  const [displayName, setDisplayName] = useState("Student");
-  const [university, setUniversity] = useState(
-    "Institution not specified"
-  );
-
   const [activeTab, setActiveTab] = useState<FeedTab>("For You");
-  const [composerOpen, setComposerOpen] = useState(false);
-
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState("");
-
-  const [likeCounts, setLikeCounts] = useState<Record<number, number>>({});
-  const [likedPosts, setLikedPosts] = useState<number[]>([]);
-  const [likingPosts, setLikingPosts] = useState<number[]>([]);
-
-  const [commentsByPost, setCommentsByPost] = useState<
-    Record<number, Comment[]>
-  >({});
-  const [commentDrafts, setCommentDrafts] = useState<
-    Record<number, string>
-  >({});
-  const [commentingPosts, setCommentingPosts] = useState<number[]>([]);
-  const [openComments, setOpenComments] = useState<number[]>([]);
-
-  // FRIENDS
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
-  const [friends, setFriends] = useState<string[]>([]);
-  const [searchStudents, setSearchStudents] = useState("");
-  const [loadingFriends, setLoadingFriends] = useState(false);
-  const [friendActionLoading, setFriendActionLoading] = useState<string[]>([]);
-
   const [loading, setLoading] = useState(true);
+
+  const [likedPosts, setLikedPosts] = useState<number[]>([]);
+  const [savedPosts, setSavedPosts] = useState<number[]>([]);
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [newContent, setNewContent] = useState("");
+  const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [publishing, setPublishing] = useState(false);
+
+  const [commentsPost, setCommentsPost] = useState<Post | null>(null);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [commentText, setCommentText] = useState("");
+  const [loadingComments, setLoadingComments] = useState(false);
+
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [requests, setRequests] = useState<FriendRequest[]>([]);
+  const [friends, setFriends] = useState<string[]>([]);
+  const [friendSearch, setFriendSearch] = useState("");
+
   const [message, setMessage] = useState("");
 
-  // LOAD FEED
-  const initializeFeed = useCallback(async () => {
-    setLoading(true);
+  const [activeVideoId, setActiveVideoId] = useState<number | null>(null);
 
-    const { data: authData, error: authError } =
-      await supabase.auth.getUser();
+  const lastTapRef = useRef(0);
 
-    if (authError || !authData.user) {
-      router.push("/login");
-      return;
+  // LOAD SAVED POSTS
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = localStorage.getItem(SAVED_KEY);
+        if (saved) setSavedPosts(JSON.parse(saved) as number[]);
+      } catch {
+        setSavedPosts([]);
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // GET USER
+
+  useEffect(() => {
+    async function loadUser() {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        window.location.href = "/login";
+        return;
+      }
+
+      setUserId(user.id);
+
+      const metadata = user.user_metadata || {};
+
+      setDisplayName(
+        metadata.full_name ||
+          metadata.name ||
+          metadata.display_name ||
+          "CampusLink Student"
+      );
+
+      setUniversity(metadata.university || "");
     }
 
-    const user = authData.user;
+    void loadUser();
+  }, []);
 
-    setUserId(user.id);
+  // LOAD POSTS
 
-    setDisplayName(
-      user.user_metadata?.full_name ||
-        user.user_metadata?.display_name ||
-        "Student"
-    );
+  const loadPosts = useCallback(async () => {
+    if (!userId) return;
 
-    setUniversity(
-      user.user_metadata?.university ||
-        "Institution not specified"
-    );
+    setLoading(true);
 
     const { data, error } = await supabase
       .from("campus_posts")
-      .select("*")
+      .select(
+        "id,user_id,display_name,university,content,media_type,media_url,media_path,created_at"
+      )
       .order("created_at", { ascending: false });
 
     if (error) {
-      console.error("Feed loading error:", error.message);
-      setMessage("Unable to load posts. Please try again.");
+      setMessage(error.message);
       setLoading(false);
       return;
     }
 
-    const loadedPosts = (data || []) as Post[];
+    const postData = (data || []) as Post[];
+    const postIds = postData.map((post) => post.id);
 
-    setPosts(loadedPosts);
-
-    if (loadedPosts.length > 0) {
-      const postIds = loadedPosts.map((post) => post.id);
-
+    if (postIds.length > 0) {
       const [likesResult, commentsResult] = await Promise.all([
         supabase
           .from("post_likes")
-          .select("post_id, user_id")
+          .select("post_id,user_id")
           .in("post_id", postIds),
 
         supabase
           .from("post_comments")
-          .select("*")
-          .in("post_id", postIds)
-          .order("created_at", { ascending: true }),
+          .select("post_id")
+          .in("post_id", postIds),
       ]);
 
-      if (likesResult.error) {
-        console.error("Likes loading error:", likesResult.error.message);
-      } else {
-        const likes = (likesResult.data || []) as Like[];
-        const counts: Record<number, number> = {};
+      const likes = likesResult.data || [];
+      const commentRows = commentsResult.data || [];
 
-        likes.forEach((like) => {
-          counts[like.post_id] = (counts[like.post_id] || 0) + 1;
-        });
+      const likedByMe = likes
+        .filter((like) => like.user_id === userId)
+        .map((like) => like.post_id);
 
-        setLikeCounts(counts);
+      setLikedPosts(likedByMe);
 
-        setLikedPosts(
-          likes
-            .filter((like) => like.user_id === user.id)
-            .map((like) => like.post_id)
-        );
-      }
+      const updatedPosts = postData.map((post) => ({
+        ...post,
+        likes_count: likes.filter(
+          (like) => like.post_id === post.id
+        ).length,
+        comments_count: commentRows.filter(
+          (comment) => comment.post_id === post.id
+        ).length,
+      }));
 
-      if (commentsResult.error) {
-        console.error(
-          "Comments loading error:",
-          commentsResult.error.message
-        );
-      } else {
-        const grouped: Record<number, Comment[]> = {};
-
-        ((commentsResult.data || []) as Comment[]).forEach((comment) => {
-          if (!grouped[comment.post_id]) {
-            grouped[comment.post_id] = [];
-          }
-
-          grouped[comment.post_id].push(comment);
-        });
-
-        setCommentsByPost(grouped);
-      }
+      setPosts(updatedPosts);
     } else {
-      setLikeCounts({});
+      setPosts([]);
       setLikedPosts([]);
-      setCommentsByPost({});
     }
 
     setLoading(false);
-  }, [router]);
-
-  // LOAD FRIENDS AND STUDENTS
-  const loadFriends = useCallback(async () => {
-    if (!userId) return;
-
-    setLoadingFriends(true);
-
-    const [profilesResult, requestsResult] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select("id, full_name, university")
-        .neq("id", userId)
-        .order("full_name", { ascending: true }),
-
-      supabase
-        .from("friend_requests")
-        .select("*")
-        .or(`requester_id.eq.${userId},receiver_id.eq.${userId}`),
-    ]);
-
-    if (profilesResult.error) {
-      console.error("Student directory error:", profilesResult.error.message);
-      setMessage("Could not load the student directory.");
-    } else {
-      setProfiles((profilesResult.data || []) as Profile[]);
-    }
-
-    if (requestsResult.error) {
-      console.error("Friend requests error:", requestsResult.error.message);
-      setMessage("Could not load friend requests.");
-    } else {
-      const requests = (requestsResult.data || []) as FriendRequest[];
-
-      setFriendRequests(requests);
-
-      const acceptedFriends = requests
-        .filter((request) => request.status === "accepted")
-        .map((request) =>
-          request.requester_id === userId
-            ? request.receiver_id
-            : request.requester_id
-        );
-
-      setFriends(acceptedFriends);
-    }
-
-    setLoadingFriends(false);
   }, [userId]);
 
-  // INITIALIZE PAGE
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void initializeFeed();
-    }, 0);
+    if (userId) void loadPosts();
+  }, [userId, loadPosts]);
 
-    return () => window.clearTimeout(timer);
-  }, [initializeFeed]);
+  // LIKE / UNLIKE
 
-  // CLEAN UP PREVIEW URL
-  useEffect(() => {
-    return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
+  async function toggleLike(post: Post) {
+    if (!userId) return;
+
+    const alreadyLiked = likedPosts.includes(post.id);
+
+    if (alreadyLiked) {
+      setLikedPosts((previous) =>
+        previous.filter((id) => id !== post.id)
+      );
+
+      setPosts((previous) =>
+        previous.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                likes_count: Math.max(
+                  0,
+                  (item.likes_count || 0) - 1
+                ),
+              }
+            : item
+        )
+      );
+
+      const { error } = await supabase
+        .from("post_likes")
+        .delete()
+        .eq("post_id", post.id)
+        .eq("user_id", userId);
+
+      if (error) {
+        setMessage(error.message);
+        void loadPosts();
       }
-    };
-  }, [previewUrl]);
+    } else {
+      setLikedPosts((previous) => [...previous, post.id]);
 
-  // FILE SELECTION
-  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+      setPosts((previous) =>
+        previous.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                likes_count: (item.likes_count || 0) + 1,
+              }
+            : item
+        )
+      );
 
-    if (!file) return;
+      const { error } = await supabase
+        .from("post_likes")
+        .insert({
+          post_id: post.id,
+          user_id: userId,
+        });
 
-    const isVideo = file.type.startsWith("video/");
-    const isImage = file.type.startsWith("image/");
-
-    if (!isVideo && !isImage) {
-      setMessage("Please select a valid image or video.");
-      e.target.value = "";
-      return;
+      if (error) {
+        setMessage(error.message);
+        void loadPosts();
+      }
     }
-
-    const allowedTypes = [
-      "video/mp4",
-      "video/webm",
-      "video/quicktime",
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-    ];
-
-    if (!allowedTypes.includes(file.type)) {
-      setMessage("This file format is not supported.");
-      e.target.value = "";
-      return;
-    }
-
-    if (file.size > MAX_FILE_SIZE) {
-      setMessage("File is too large. Maximum size is 50 MB.");
-      e.target.value = "";
-      return;
-    }
-
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
-    setMessage("");
   }
 
-  // PUBLISH POST
-  async function publishPost(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  // DOUBLE TAP TO LIKE
 
-    if (!userId || (!content.trim() && !selectedFile)) {
-      setMessage("Write something or select a media file.");
+  function handleDoubleTap(post: Post, tapTime: number) {
+    if (tapTime - lastTapRef.current < 300) {
+      if (!likedPosts.includes(post.id)) {
+        void toggleLike(post);
+      }
+    }
+
+    lastTapRef.current = tapTime;
+  }
+
+  // SAVE POST
+
+  function toggleSave(postId: number) {
+    const alreadySaved = savedPosts.includes(postId);
+
+    const updated = alreadySaved
+      ? savedPosts.filter((id) => id !== postId)
+      : [...savedPosts, postId];
+
+    setSavedPosts(updated);
+    localStorage.setItem(SAVED_KEY, JSON.stringify(updated));
+  }
+
+  // SHARE POST
+
+  async function sharePost(post: Post) {
+    const url = `${window.location.origin}/socialfeed`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: "CampusLink",
+          text: post.content,
+          url,
+        });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setMessage("Feed link copied.");
+      }
+    } catch {
+      // Sharing cancelled.
+    }
+  }
+
+  // CREATE POST
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] || null;
+
+    if (!file) {
+      setMediaFile(null);
+      return;
+    }
+
+    if (
+      !file.type.startsWith("image/") &&
+      !file.type.startsWith("video/")
+    ) {
+      setMessage("Please choose an image or video.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 100 * 1024 * 1024) {
+      setMessage("The file must be smaller than 100MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setMediaFile(file);
+  }
+
+  async function createPost(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!userId) return;
+
+    if (!newContent.trim() && !mediaFile) {
+      setMessage("Write something or select a photo/video.");
       return;
     }
 
@@ -410,198 +435,67 @@ export default function SocialFeedPage() {
 
     let mediaUrl: string | null = null;
     let mediaPath: string | null = null;
-    let mediaType = "text";
+    let mediaType: string | null = null;
 
-    if (selectedFile) {
-      mediaType = selectedFile.type.startsWith("video/")
-        ? "video"
-        : "image";
+    if (mediaFile) {
+      const extension = mediaFile.name.split(".").pop() || "file";
 
-      const extension = selectedFile.name.split(".").pop() || "file";
-
-      mediaPath = `${userId}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
+      mediaPath = `${userId}/${crypto.randomUUID()}.${extension}`;
 
       const { error: uploadError } = await supabase.storage
         .from("campus-media")
-        .upload(mediaPath, selectedFile, {
-          cacheControl: "3600",
-          upsert: false,
-          contentType: selectedFile.type,
-        });
+        .upload(mediaPath, mediaFile);
 
       if (uploadError) {
-        setMessage("Media upload failed: " + uploadError.message);
+        setMessage(uploadError.message);
         setPublishing(false);
         return;
       }
 
-      const { data: publicUrlData } = supabase.storage
+      const { data } = supabase.storage
         .from("campus-media")
         .getPublicUrl(mediaPath);
 
-      mediaUrl = publicUrlData.publicUrl;
+      mediaUrl = data.publicUrl;
+      mediaType = mediaFile.type.startsWith("video/")
+        ? "video"
+        : "image";
     }
 
     const { error } = await supabase.from("campus_posts").insert({
       user_id: userId,
       display_name: displayName,
-      university,
-      content: content.trim(),
+      university: university || null,
+      content: newContent.trim(),
       media_type: mediaType,
       media_url: mediaUrl,
       media_path: mediaPath,
     });
 
     if (error) {
-      if (mediaPath) {
-        await supabase.storage.from("campus-media").remove([mediaPath]);
-      }
-
-      setMessage("Your post could not be published: " + error.message);
-    } else {
-      setContent("");
-      setSelectedFile(null);
-
-      setPreviewUrl("");
-
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-
-      setComposerOpen(false);
-      setMessage("Your post has been published successfully.");
-
-      await initializeFeed();
+      setMessage(error.message);
+      setPublishing(false);
+      return;
     }
 
+    setNewContent("");
+    setMediaFile(null);
+    setShowCreate(false);
     setPublishing(false);
+
+    await loadPosts();
   }
 
-  // LIKE AND UNLIKE
-  async function toggleLike(postId: number) {
-    if (!userId || likingPosts.includes(postId)) return;
+  // DELETE OWN POST
 
-    setLikingPosts((current) => [...current, postId]);
-
-    const alreadyLiked = likedPosts.includes(postId);
-
-    if (alreadyLiked) {
-      const { error } = await supabase
-        .from("post_likes")
-        .delete()
-        .eq("post_id", postId)
-        .eq("user_id", userId);
-
-      if (error) {
-        setMessage("Could not remove your like. Please try again.");
-      } else {
-        setLikedPosts((current) =>
-          current.filter((id) => id !== postId)
-        );
-
-        setLikeCounts((current) => ({
-          ...current,
-          [postId]: Math.max((current[postId] || 0) - 1, 0),
-        }));
-      }
-    } else {
-      const { error } = await supabase.from("post_likes").insert({
-        post_id: postId,
-        user_id: userId,
-      });
-
-      if (error) {
-        setMessage("Could not like this post. Please try again.");
-      } else {
-        setLikedPosts((current) => [...current, postId]);
-
-        setLikeCounts((current) => ({
-          ...current,
-          [postId]: (current[postId] || 0) + 1,
-        }));
-      }
-    }
-
-    setLikingPosts((current) =>
-      current.filter((id) => id !== postId)
-    );
-  }
-
-  // ADD COMMENT
-  async function addComment(
-    e: FormEvent<HTMLFormElement>,
-    postId: number
-  ) {
-    e.preventDefault();
-
-    const commentText = (commentDrafts[postId] || "").trim();
-
-    if (!commentText || !userId || commentingPosts.includes(postId)) {
-      return;
-    }
-
-    setCommentingPosts((current) => [...current, postId]);
-
-    const { data, error } = await supabase
-      .from("post_comments")
-      .insert({
-        post_id: postId,
-        user_id: userId,
-        display_name: displayName,
-        content: commentText,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      setMessage("Your comment could not be published: " + error.message);
-    } else if (data) {
-      const newComment = data as Comment;
-
-      setCommentsByPost((current) => ({
-        ...current,
-        [postId]: [...(current[postId] || []), newComment],
-      }));
-
-      setCommentDrafts((current) => ({
-        ...current,
-        [postId]: "",
-      }));
-    }
-
-    setCommentingPosts((current) =>
-      current.filter((id) => id !== postId)
-    );
-  }
-
-  // DELETE COMMENT
-  async function deleteComment(commentId: number, postId: number) {
-    if (!window.confirm("Delete this comment?")) return;
-
-    const { error } = await supabase
-      .from("post_comments")
-      .delete()
-      .eq("id", commentId)
-      .eq("user_id", userId);
-
-    if (error) {
-      setMessage("Could not delete comment: " + error.message);
-      return;
-    }
-
-    setCommentsByPost((current) => ({
-      ...current,
-      [postId]: (current[postId] || []).filter(
-        (comment) => comment.id !== commentId
-      ),
-    }));
-  }
-
-  // DELETE POST
   async function deletePost(post: Post) {
-    if (!window.confirm("Are you sure you want to delete this post?")) {
-      return;
-    }
+    if (post.user_id !== userId) return;
+
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this post?"
+    );
+
+    if (!confirmed) return;
 
     const { error } = await supabase
       .from("campus_posts")
@@ -610,7 +504,7 @@ export default function SocialFeedPage() {
       .eq("user_id", userId);
 
     if (error) {
-      setMessage("Could not delete post: " + error.message);
+      setMessage(error.message);
       return;
     }
 
@@ -620,41 +514,121 @@ export default function SocialFeedPage() {
         .remove([post.media_path]);
     }
 
-    setPosts((current) =>
-      current.filter((item) => item.id !== post.id)
+    setPosts((previous) =>
+      previous.filter((item) => item.id !== post.id)
+    );
+  }
+
+  // COMMENTS
+
+  async function openComments(post: Post) {
+    setCommentsPost(post);
+    setComments([]);
+    setLoadingComments(true);
+
+    const { data, error } = await supabase
+      .from("post_comments")
+      .select("*")
+      .eq("post_id", post.id)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      setMessage(error.message);
+    } else {
+      setComments((data || []) as Comment[]);
+    }
+
+    setLoadingComments(false);
+  }
+
+  async function addComment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!commentsPost || !commentText.trim()) return;
+
+    const { error } = await supabase.from("post_comments").insert({
+      post_id: commentsPost.id,
+      user_id: userId,
+      display_name: displayName,
+      content: commentText.trim(),
+    });
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    setCommentText("");
+    await openComments(commentsPost);
+    await loadPosts();
+  }
+
+  async function deleteComment(comment: Comment) {
+    if (comment.user_id !== userId) return;
+
+    const { error } = await supabase
+      .from("post_comments")
+      .delete()
+      .eq("id", comment.id)
+      .eq("user_id", userId);
+
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+
+    setComments((previous) =>
+      previous.filter((item) => item.id !== comment.id)
     );
 
-    setMessage("Post deleted successfully.");
+    await loadPosts();
   }
 
-  // SHARE POST
-  async function sharePost(post: Post) {
-    const shareText = `${post.content}\n\nCampusLink`;
+  // FRIENDS
 
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: "CampusLink Post",
-          text: shareText,
-          url: post.media_url || window.location.href,
-        });
-      } else {
-        await navigator.clipboard.writeText(shareText);
-        setMessage("Post copied to clipboard.");
-      }
-    } catch {
-      setMessage("Sharing was cancelled or unavailable.");
-    }
-  }
+  const loadFriends = useCallback(async () => {
+    if (!userId) return;
 
-  // SEND FRIEND REQUEST
+    const [profilesResult, requestsResult] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("id,full_name,university")
+        .neq("id", userId),
+
+      supabase
+        .from("friend_requests")
+        .select("*")
+        .or(`requester_id.eq.${userId},receiver_id.eq.${userId}`),
+    ]);
+
+    setProfiles((profilesResult.data || []) as Profile[]);
+
+    const requestData = (requestsResult.data || []) as FriendRequest[];
+    setRequests(requestData);
+
+    setFriends(
+      requestData
+        .filter((request) => request.status === "accepted")
+        .map((request) =>
+          request.requester_id === userId
+            ? request.receiver_id
+            : request.requester_id
+        )
+    );
+  }, [userId]);
+
+  useEffect(() => {
+    if (activeTab !== "Friends" || !userId) return;
+
+    const timer = window.setTimeout(() => {
+      void loadFriends();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [activeTab, userId, loadFriends]);
+
   async function sendFriendRequest(receiverId: string) {
-    if (!userId || receiverId === userId) return;
-
-    setFriendActionLoading((current) => [...current, receiverId]);
-    setMessage("");
-
-    const existing = friendRequests.find(
+    const existing = requests.find(
       (request) =>
         (request.requester_id === userId &&
           request.receiver_id === receiverId) ||
@@ -662,36 +636,7 @@ export default function SocialFeedPage() {
           request.receiver_id === userId)
     );
 
-    if (existing?.status === "accepted") {
-      setMessage("You are already friends.");
-      setFriendActionLoading((current) =>
-        current.filter((id) => id !== receiverId)
-      );
-      return;
-    }
-
-    if (existing?.status === "pending") {
-      setMessage("A friend request already exists.");
-      setFriendActionLoading((current) =>
-        current.filter((id) => id !== receiverId)
-      );
-      return;
-    }
-
-    if (existing?.status === "rejected") {
-      const { error: deleteError } = await supabase
-        .from("friend_requests")
-        .delete()
-        .eq("id", existing.id);
-
-      if (deleteError) {
-        setMessage("Could not resend request: " + deleteError.message);
-        setFriendActionLoading((current) =>
-          current.filter((id) => id !== receiverId)
-        );
-        return;
-      }
-    }
+    if (existing) return;
 
     const { error } = await supabase.from("friend_requests").insert({
       requester_id: userId,
@@ -700,92 +645,69 @@ export default function SocialFeedPage() {
     });
 
     if (error) {
-      setMessage("Could not send friend request: " + error.message);
-    } else {
-      setMessage("Friend request sent successfully.");
-      await loadFriends();
+      setMessage(error.message);
+      return;
     }
 
-    setFriendActionLoading((current) =>
-      current.filter((id) => id !== receiverId)
-    );
+    await loadFriends();
   }
 
-  // ACCEPT OR REJECT FRIEND REQUEST
   async function respondToRequest(
     requestId: string,
     status: "accepted" | "rejected"
   ) {
-    setFriendActionLoading((current) => [...current, requestId]);
-
     const { error } = await supabase
       .from("friend_requests")
-      .update({ status })
+      .update({
+        status,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", requestId)
       .eq("receiver_id", userId);
 
     if (error) {
-      setMessage("Could not update friend request: " + error.message);
-    } else {
-      setMessage(
-        status === "accepted"
-          ? "Friend request accepted."
-          : "Friend request rejected."
-      );
-
-      await loadFriends();
-    }
-
-    setFriendActionLoading((current) =>
-      current.filter((id) => id !== requestId)
-    );
-  }
-
-  // REMOVE FRIEND
-  async function removeFriend(friendId: string) {
-    if (!window.confirm("Are you sure you want to remove this friend?")) {
+      setMessage(error.message);
       return;
     }
 
-    const friendship = friendRequests.find(
-      (request) =>
-        request.status === "accepted" &&
-        ((request.requester_id === userId &&
-          request.receiver_id === friendId) ||
-          (request.requester_id === friendId &&
-            request.receiver_id === userId))
-    );
+    await loadFriends();
+  }
 
-    if (!friendship) return;
-
+  async function removeFriend(friendId: string) {
     const { error } = await supabase
       .from("friend_requests")
       .delete()
-      .eq("id", friendship.id);
+      .eq("status", "accepted")
+      .or(
+        `and(requester_id.eq.${userId},receiver_id.eq.${friendId}),and(requester_id.eq.${friendId},receiver_id.eq.${userId})`
+      );
 
     if (error) {
-      setMessage("Could not remove friend: " + error.message);
-    } else {
-      setMessage("Friend removed.");
-      await loadFriends();
+      setMessage(error.message);
+      return;
     }
+
+    await loadFriends();
   }
 
-  // DERIVED DATA
-  const incomingRequests = friendRequests.filter(
+  // FILTER POSTS
+
+  const visiblePosts = posts.filter((post) => {
+    if (activeTab === "Friends") {
+      return friends.includes(post.user_id) || post.user_id === userId;
+    }
+
+    return true;
+  });
+
+  const pendingRequests = requests.filter(
     (request) =>
       request.receiver_id === userId &&
       request.status === "pending"
   );
 
-  const outgoingRequests = friendRequests.filter(
-    (request) =>
-      request.requester_id === userId &&
-      request.status === "pending"
-  );
-
   const filteredProfiles = profiles.filter((profile) => {
-    const search = searchStudents.toLowerCase();
+    const search = friendSearch.toLowerCase();
 
     return (
       (profile.full_name || "").toLowerCase().includes(search) ||
@@ -793,762 +715,557 @@ export default function SocialFeedPage() {
     );
   });
 
-  const friendsPosts = posts.filter((post) =>
-    friends.includes(post.user_id)
-  );
+  return (
+    <main className="h-dvh overflow-hidden bg-black text-white">
+      {/* TOP NAVIGATION */}
 
-  const tabs: FeedTab[] = ["For You", "Friends", "News"];
+      <header className="fixed left-0 right-0 top-0 z-40 flex h-16 items-center justify-between border-b border-white/10 bg-black/90 px-4 backdrop-blur-xl">
+        <a href="/dashboard" className="text-xl font-black tracking-tight">
+          Campus<span className="text-emerald-500">Link</span>
+        </a>
 
-  // POST COMPONENT
-  function renderPost(post: Post) {
-    const isLiked = likedPosts.includes(post.id);
-    const postComments = commentsByPost[post.id] || [];
-    const commentsOpen = openComments.includes(post.id);
-    const isVideo = post.media_type === "video";
-    const isImage = post.media_type === "image";
+        <div className="flex items-center gap-4">
+          <span className="hidden text-xs text-white/50 sm:block">
+            CONNECT. DISCOVER. TRADE. BELONG.
+          </span>
 
-    return (
-      <article
-        key={post.id}
-        className="snap-start overflow-hidden rounded-2xl border border-white/10 bg-[#1A1A1A]"
-      >
-        <div className="flex items-center justify-between gap-3 p-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-400 font-black text-black">
-              {post.display_name?.charAt(0).toUpperCase() || "S"}
-            </div>
-
-            <div className="min-w-0">
-              <p className="truncate text-sm font-black">
-                {post.display_name || "Student"}
-              </p>
-
-              <p className="truncate text-xs text-gray-500">
-                {post.university || "Institution not specified"}
-              </p>
-
-              <p className="mt-1 text-xs text-gray-600">
-                {new Date(post.created_at).toLocaleString()}
-              </p>
-            </div>
-          </div>
-
-          {post.user_id === userId && (
-            <button
-              type="button"
-              onClick={() => void deletePost(post)}
-              className="rounded-lg px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-400/10"
-            >
-              Delete
-            </button>
-          )}
+          <a
+            href="/dashboard"
+            className="rounded-full border border-white/20 px-3 py-2 text-xs"
+          >
+            Dashboard
+          </a>
         </div>
+      </header>
 
-        {isVideo && post.media_url && (
-          <FeedVideo src={post.media_url} />
-        )}
+      {/* FEED TABS */}
 
-        {isImage && post.media_url && (
-          <div className="bg-black">
-            <img
-              src={post.media_url}
-              alt="Campus post"
-              className="mx-auto max-h-162.5 w-full object-contain"
-            />
-          </div>
-        )}
-
-        {post.content && (
-          <div className="px-5 py-4">
-            <p className="whitespace-pre-wrap wrap-break-words text-sm leading-7 text-gray-200">
-              {post.content}
-            </p>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between border-t border-white/10 px-3 py-3">
+      <nav className="fixed left-0 right-0 top-16 z-30 flex h-12 items-center justify-center gap-10 border-b border-white/10 bg-black/90 backdrop-blur-xl">
+        {(["For You", "Friends", "News"] as FeedTab[]).map((tab) => (
           <button
-            type="button"
-            onClick={() => void toggleLike(post.id)}
-            disabled={likingPosts.includes(post.id)}
-            aria-pressed={isLiked}
-            className={`rounded-xl px-3 py-2 text-sm font-bold ${
-              isLiked
-                ? "bg-amber-400/10 text-amber-400"
-                : "text-gray-400 hover:bg-white/5"
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`h-full border-b-2 px-2 text-sm font-semibold ${
+              activeTab === tab
+                ? "border-emerald-500 text-white"
+                : "border-transparent text-white/50"
             }`}
           >
-            {isLiked ? "♥ Liked" : "♡ Like"} {likeCounts[post.id] || 0}
+            {tab}
           </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              setOpenComments((current) =>
-                current.includes(post.id)
-                  ? current.filter((id) => id !== post.id)
-                  : [...current, post.id]
-              )
-            }
-            className="rounded-xl px-3 py-2 text-sm font-bold text-gray-400 hover:bg-white/5 hover:text-amber-400"
-          >
-            💬 {postComments.length}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void sharePost(post)}
-            className="rounded-xl px-3 py-2 text-sm font-bold text-gray-400 hover:bg-white/5 hover:text-amber-400"
-          >
-            ↗ Share
-          </button>
-        </div>
-
-        {commentsOpen && (
-          <div className="border-t border-white/10 p-5">
-            <h4 className="mb-4 text-sm font-black">Conversation</h4>
-
-            <div className="space-y-4">
-              {postComments.length === 0 && (
-                <p className="rounded-xl bg-[#101010] p-4 text-sm text-gray-500">
-                  No comments yet. Start the conversation.
-                </p>
-              )}
-
-              {postComments.map((comment) => (
-                <div key={comment.id} className="flex gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#333] text-sm font-bold">
-                    {comment.display_name?.charAt(0).toUpperCase() || "S"}
-                  </div>
-
-                  <div className="min-w-0 flex-1 rounded-xl bg-[#101010] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold">
-                        {comment.display_name}
-                      </p>
-
-                      {comment.user_id === userId && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void deleteComment(comment.id, post.id)
-                          }
-                          className="text-xs font-bold text-red-400"
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </div>
-
-                    <p className="mt-2 whitespace-pre-wrap wrap-break-words text-sm leading-6 text-gray-300">
-                      {comment.content}
-                    </p>
-
-                    <p className="mt-2 text-xs text-gray-600">
-                      {new Date(comment.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <form
-              onSubmit={(e) => void addComment(e, post.id)}
-              className="mt-5 flex gap-2"
-            >
-              <input
-                value={commentDrafts[post.id] || ""}
-                onChange={(e) =>
-                  setCommentDrafts((current) => ({
-                    ...current,
-                    [post.id]: e.target.value,
-                  }))
-                }
-                maxLength={1000}
-                placeholder="Write a comment..."
-                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#101010] px-4 py-3 text-sm outline-none focus:border-amber-400"
-              />
-
-              <button
-                type="submit"
-                disabled={
-                  commentingPosts.includes(post.id) ||
-                  !(commentDrafts[post.id] || "").trim()
-                }
-                className="rounded-xl bg-amber-400 px-4 py-3 text-sm font-black text-black disabled:opacity-50"
-              >
-                {commentingPosts.includes(post.id) ? "..." : "Send"}
-              </button>
-            </form>
-          </div>
-        )}
-      </article>
-    );
-  }
-
-  return (
-    <main className="min-h-screen bg-[#101010] pb-28 text-white">
-      {/* NAVIGATION */}
-      <nav className="sticky top-0 z-40 border-b border-white/10 bg-[#101010]/95 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
-          <Link href="/dashboard" className="text-2xl font-black">
-            Campus<span className="text-amber-400">Link</span>
-          </Link>
-
-          <div className="hidden items-center gap-6 text-sm font-semibold text-gray-400 sm:flex">
-            <Link href="/dashboard" className="hover:text-amber-400">
-              Dashboard
-            </Link>
-
-            <Link href="/marketplace" className="hover:text-amber-400">
-              Marketplace
-            </Link>
-
-            <Link href="/communities" className="hover:text-amber-400">
-              Communities
-            </Link>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setComposerOpen(true)}
-            className="rounded-full bg-amber-400 px-5 py-2.5 text-sm font-black text-black hover:bg-amber-300"
-          >
-            + Create
-          </button>
-        </div>
+        ))}
       </nav>
 
-      <div className="mx-auto max-w-3xl px-4 py-6">
-        {/* PAGE HEADER */}
-        <section className="mb-7">
-          <p className="text-xs font-bold uppercase tracking-[0.3em] text-amber-400">
-            CampusLink Community
-          </p>
+      {/* MAIN CONTENT */}
 
-          <h1 className="mt-2 text-3xl font-black sm:text-4xl">
-            Your campus. Your world.
-          </h1>
+      {activeTab === "Friends" ? (
+        <section className="absolute bottom-0 left-0 right-0 top-28 overflow-y-auto bg-zinc-950 px-4 pb-28 pt-6">
+          <div className="mx-auto max-w-2xl">
+            <h1 className="text-2xl font-bold">Friends</h1>
+            <p className="mt-1 text-sm text-white/50">
+              Connect with students across campuses.
+            </p>
 
-          <p className="mt-3 text-sm text-gray-400">
-            Discover videos, conversations and campus experiences.
-          </p>
-        </section>
+            {pendingRequests.length > 0 && (
+              <div className="mt-8">
+                <h2 className="mb-4 font-bold">
+                  Friend Requests ({pendingRequests.length})
+                </h2>
 
-        {/* USER INTRO */}
-        <section className="mb-6 flex items-center gap-3 rounded-2xl border border-white/10 bg-[#1A1A1A] p-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-400 text-xl font-black text-black">
-            {displayName.charAt(0).toUpperCase()}
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <p className="font-bold">{displayName}</p>
-            <p className="truncate text-xs text-gray-500">{university}</p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setComposerOpen(true)}
-            className="rounded-full border border-amber-400/40 px-4 py-2 text-sm font-bold text-amber-400 hover:bg-amber-400/10"
-          >
-            Create post
-          </button>
-        </section>
-
-        {/* TABS */}
-        <div className="mb-6 flex border-b border-white/10">
-          {tabs.map((tab) => (
-            <button
-              type="button"
-              key={tab}
-              onClick={() => {
-                setActiveTab(tab);
-
-                if (tab === "Friends" && userId) {
-                  void loadFriends();
-                }
-              }}
-              className={`flex-1 border-b-2 py-4 text-sm font-black ${
-                activeTab === tab
-                  ? "border-amber-400 text-amber-400"
-                  : "border-transparent text-gray-500 hover:text-white"
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        {/* NOTIFICATIONS */}
-        {message && (
-          <div className="mb-5 rounded-xl border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-200">
-            {message}
-
-            <button
-              type="button"
-              onClick={() => setMessage("")}
-              className="ml-3 font-bold text-amber-400"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* FOR YOU */}
-        {activeTab === "For You" && (
-          <section className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-black">For You</h2>
-
-              <button
-                type="button"
-                onClick={() => void initializeFeed()}
-                className="text-sm font-bold text-amber-400"
-              >
-                ↻ Refresh
-              </button>
-            </div>
-
-            {loading && (
-              <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-12 text-center">
-                <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-amber-400 border-t-transparent" />
-                <p className="text-sm text-gray-400">Loading feed...</p>
-              </div>
-            )}
-
-            {!loading && posts.length === 0 && (
-              <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-12 text-center">
-                <div className="mb-4 text-5xl">✦</div>
-                <h3 className="text-xl font-black">Your feed starts here</h3>
-                <p className="mt-2 text-sm text-gray-400">
-                  Be the first to share something.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="mt-5 rounded-xl bg-amber-400 px-5 py-3 text-sm font-black text-black"
-                >
-                  Create your first post
-                </button>
-              </div>
-            )}
-
-            {!loading && posts.map((post) => renderPost(post))}
-          </section>
-        )}
-
-        {/* FRIENDS */}
-        {activeTab === "Friends" && (
-          <section className="space-y-7">
-            <div>
-              <h2 className="text-2xl font-black">Your Friends</h2>
-              <p className="mt-2 text-sm text-gray-400">
-                Connect with students across CampusLink.
-              </p>
-            </div>
-
-            {/* INCOMING REQUESTS */}
-            <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-5">
-              <h3 className="mb-4 text-lg font-black">
-                Friend Requests
-                {incomingRequests.length > 0 && (
-                  <span className="ml-2 rounded-full bg-amber-400 px-2 py-1 text-xs text-black">
-                    {incomingRequests.length}
-                  </span>
-                )}
-              </h3>
-
-              {incomingRequests.length === 0 && (
-                <p className="text-sm text-gray-500">
-                  You have no new friend requests.
-                </p>
-              )}
-
-              {incomingRequests.map((request) => {
-                const requester = profiles.find(
-                  (profile) => profile.id === request.requester_id
-                );
-
-                return (
-                  <div
-                    key={request.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 py-4"
-                  >
-                    <div>
-                      <p className="font-bold">
-                        {requester?.full_name || "CampusLink Student"}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        {requester?.university || "Institution not specified"}
-                      </p>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={friendActionLoading.includes(request.id)}
-                        onClick={() =>
-                          void respondToRequest(request.id, "accepted")
-                        }
-                        className="rounded-lg bg-amber-400 px-3 py-2 text-xs font-black text-black disabled:opacity-50"
-                      >
-                        Accept
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={friendActionLoading.includes(request.id)}
-                        onClick={() =>
-                          void respondToRequest(request.id, "rejected")
-                        }
-                        className="rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* OUTGOING REQUESTS */}
-            {outgoingRequests.length > 0 && (
-              <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-5">
-                <h3 className="mb-3 text-lg font-black">
-                  Sent Requests
-                </h3>
-
-                {outgoingRequests.map((request) => {
-                  const receiver = profiles.find(
-                    (profile) => profile.id === request.receiver_id
+                {pendingRequests.map((request) => {
+                  const profile = profiles.find(
+                    (item) => item.id === request.requester_id
                   );
 
                   return (
                     <div
                       key={request.id}
-                      className="flex items-center justify-between border-t border-white/10 py-3"
+                      className="mb-3 flex items-center justify-between rounded-2xl border border-white/10 bg-zinc-900 p-4"
                     >
-                      <div>
-                        <p className="font-bold">
-                          {receiver?.full_name || "CampusLink Student"}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                          {receiver?.university || "Institution not specified"}
-                        </p>
+                      <div className="flex items-center gap-3">
+                        <Avatar
+                          name={profile?.full_name || "Student"}
+                        />
+                        <div>
+                          <p className="font-semibold">
+                            {profile?.full_name || "CampusLink Student"}
+                          </p>
+                          <p className="text-xs text-white/50">
+                            {profile?.university || "University not specified"}
+                          </p>
+                        </div>
                       </div>
 
-                      <span className="text-xs font-bold text-amber-400">
-                        Pending
-                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() =>
+                            void respondToRequest(request.id, "accepted")
+                          }
+                          className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold"
+                        >
+                          Accept
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            void respondToRequest(request.id, "rejected")
+                          }
+                          className="rounded-lg bg-white/10 px-3 py-2 text-xs"
+                        >
+                          Decline
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             )}
 
-            {/* ACCEPTED FRIENDS */}
-            <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-5">
-              <h3 className="mb-4 text-lg font-black">
-                My Friends ({friends.length})
-              </h3>
-
-              {friends.length === 0 && (
-                <p className="text-sm text-gray-500">
-                  You have not added any friends yet.
-                </p>
-              )}
-
-              {friends.map((friendId) => {
-                const friend = profiles.find(
-                  (profile) => profile.id === friendId
-                );
-
-                return (
-                  <div
-                    key={friendId}
-                    className="flex items-center justify-between gap-3 border-t border-white/10 py-4"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-400 font-black text-black">
-                        {(friend?.full_name || "S").charAt(0).toUpperCase()}
-                      </div>
-
-                      <div className="min-w-0">
-                        <p className="truncate font-bold">
-                          {friend?.full_name || "CampusLink Student"}
-                        </p>
-                        <p className="truncate text-xs text-gray-500">
-                          {friend?.university || "Institution not specified"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void removeFriend(friendId)}
-                      className="shrink-0 rounded-lg bg-red-400/10 px-3 py-2 text-xs font-bold text-red-400"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* STUDENT DIRECTORY */}
-            <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-5">
-              <h3 className="mb-4 text-lg font-black">
-                Discover Students
-              </h3>
+            <div className="mt-8">
+              <h2 className="mb-4 font-bold">Discover Students</h2>
 
               <input
-                type="search"
-                value={searchStudents}
-                onChange={(e) => setSearchStudents(e.target.value)}
-                placeholder="Search by name or institution..."
-                className="mb-5 w-full rounded-xl border border-white/10 bg-[#101010] px-4 py-3 text-sm text-white outline-none focus:border-amber-400"
+                value={friendSearch}
+                onChange={(event) =>
+                  setFriendSearch(event.target.value)
+                }
+                placeholder="Search students or universities..."
+                className="mb-5 w-full rounded-xl border border-white/10 bg-zinc-900 px-4 py-3 text-sm outline-none focus:border-emerald-500"
               />
 
-              {loadingFriends && (
-                <p className="py-5 text-center text-sm text-gray-500">
-                  Loading students...
-                </p>
-              )}
-
-              {!loadingFriends && filteredProfiles.length === 0 && (
-                <p className="py-5 text-center text-sm text-gray-500">
-                  No students found.
-                </p>
-              )}
-
-              {!loadingFriends &&
-                filteredProfiles.map((profile) => {
-                  const existingRequest = friendRequests.find(
-                    (request) =>
-                      (request.requester_id === userId &&
-                        request.receiver_id === profile.id) ||
-                      (request.requester_id === profile.id &&
-                        request.receiver_id === userId)
-                  );
-
+              <div className="space-y-3">
+                {filteredProfiles.map((profile) => {
                   const isFriend = friends.includes(profile.id);
 
-                  const isIncoming =
-                    existingRequest?.receiver_id === userId &&
-                    existingRequest.status === "pending";
-
-                  const isOutgoing =
-                    existingRequest?.requester_id === userId &&
-                    existingRequest.status === "pending";
+                  const request = requests.find(
+                    (item) =>
+                      (item.requester_id === userId &&
+                        item.receiver_id === profile.id) ||
+                      (item.requester_id === profile.id &&
+                        item.receiver_id === userId)
+                  );
 
                   return (
                     <div
                       key={profile.id}
-                      className="flex items-center justify-between gap-3 border-t border-white/10 py-4"
+                      className="flex items-center justify-between rounded-2xl border border-white/10 bg-zinc-900 p-4"
                     >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#333] font-black text-white">
-                          {(profile.full_name || "S").charAt(0).toUpperCase()}
-                        </div>
+                      <div className="flex items-center gap-3">
+                        <Avatar name={profile.full_name || "Student"} />
 
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold">
+                        <div>
+                          <p className="font-semibold">
                             {profile.full_name || "CampusLink Student"}
                           </p>
-                          <p className="truncate text-xs text-gray-500">
-                            {profile.university || "Institution not specified"}
+                          <p className="text-xs text-white/50">
+                            {profile.university || "University not specified"}
                           </p>
                         </div>
                       </div>
 
                       {isFriend ? (
-                        <span className="shrink-0 text-xs font-bold text-green-400">
-                          ✓ Friends
+                        <button
+                          onClick={() => void removeFriend(profile.id)}
+                          className="rounded-lg border border-white/20 px-3 py-2 text-xs"
+                        >
+                          Friends
+                        </button>
+                      ) : request?.status === "pending" ? (
+                        <span className="text-xs text-amber-400">
+                          {request.requester_id === userId
+                            ? "Request sent"
+                            : "Request received"}
                         </span>
-                      ) : isIncoming ? (
-                        <span className="shrink-0 text-xs font-bold text-amber-400">
-                          Respond above
-                        </span>
-                      ) : isOutgoing ? (
-                        <span className="shrink-0 text-xs font-bold text-gray-500">
-                          Requested
+                      ) : request?.status === "rejected" ? (
+                        <span className="text-xs text-white/40">
+                          Not connected
                         </span>
                       ) : (
                         <button
-                          type="button"
-                          disabled={friendActionLoading.includes(profile.id)}
-                          onClick={() => void sendFriendRequest(profile.id)}
-                          className="shrink-0 rounded-lg bg-amber-400 px-3 py-2 text-xs font-black text-black disabled:opacity-50"
+                          onClick={() =>
+                            void sendFriendRequest(profile.id)
+                          }
+                          className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold"
                         >
-                          {friendActionLoading.includes(profile.id)
-                            ? "..."
-                            : "Add Friend"}
+                          Add Friend
                         </button>
                       )}
                     </div>
                   );
                 })}
-            </div>
 
-            {/* FRIENDS FEED */}
-            <div>
-              <h3 className="mb-4 text-xl font-black">
-                Posts from Friends
-              </h3>
-
-              {friendsPosts.length === 0 && (
-                <div className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-8 text-center">
-                  <p className="text-gray-400">
-                    Posts from your accepted friends will appear here.
+                {filteredProfiles.length === 0 && (
+                  <p className="py-8 text-center text-sm text-white/40">
+                    No students found.
                   </p>
-                </div>
-              )}
-
-              <div className="space-y-6">
-                {friendsPosts.map((post) => renderPost(post))}
+                )}
               </div>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
+      ) : (
+        <section
+          className="absolute bottom-0 left-0 right-0 top-28 overflow-y-auto bg-black"
+          onScroll={(event) => {
+            const container = event.currentTarget;
+            const sections = Array.from(
+              container.querySelectorAll<HTMLElement>("[data-post-id]")
+            );
 
-        {/* NEWS */}
-        {activeTab === "News" && (
-          <section className="rounded-2xl border border-white/10 bg-[#1A1A1A] p-10 text-center">
-            <div className="mb-5 text-5xl">▤</div>
-            <h2 className="text-2xl font-black">Campus News</h2>
-            <p className="mx-auto mt-3 max-w-md text-sm leading-7 text-gray-400">
-              Institutional announcements and important student updates
-              will appear here when the News publishing feature is added.
-            </p>
-          </section>
-        )}
-      </div>
+            const middle = container.scrollTop + container.clientHeight / 2;
 
-      {/* CENTRAL CREATE BUTTON */}
+            let closest: HTMLElement | null = null;
+            let closestDistance = Infinity;
+
+            sections.forEach((section) => {
+              const center =
+                section.offsetTop + section.offsetHeight / 2;
+
+              const distance = Math.abs(center - middle);
+
+              if (distance < closestDistance) {
+                closestDistance = distance;
+                closest = section;
+              }
+            });
+
+            if (closest) {
+              const id = Number(closest.dataset.postId);
+              setActiveVideoId(id);
+            }
+          }}
+        >
+          {loading ? (
+            <div className="flex h-full items-center justify-center text-white/50">
+              Loading CampusLink feed...
+            </div>
+          ) : visiblePosts.length === 0 ? (
+            <div className="flex min-h-full flex-col items-center justify-center px-6 text-center">
+              <div className="mb-4 text-5xl">🎬</div>
+              <h2 className="text-xl font-bold">
+                {activeTab === "Friends"
+                  ? "Your friends' feed is waiting"
+                  : "Your feed starts here"}
+              </h2>
+              <p className="mt-2 max-w-sm text-sm text-white/50">
+                Share your first campus moment, photo or video.
+              </p>
+              <button
+                onClick={() => setShowCreate(true)}
+                className="mt-6 rounded-full bg-emerald-600 px-6 py-3 font-bold"
+              >
+                Create a post
+              </button>
+            </div>
+          ) : (
+            visiblePosts.map((post) => {
+              const liked = likedPosts.includes(post.id);
+              const saved = savedPosts.includes(post.id);
+
+              return (
+                <article
+                  key={post.id}
+                  data-post-id={post.id}
+                  className="relative mx-auto flex min-h-full w-full max-w-3xl snap-start items-center justify-center overflow-hidden border-b border-white/10 bg-zinc-950"
+                >
+                  {/* MEDIA */}
+
+                  <div
+                    className="absolute inset-0 flex items-center justify-center"
+                    onTouchEnd={(event) =>
+                      handleDoubleTap(post, event.timeStamp)
+                    }
+                  >
+                    {post.media_type === "video" && post.media_url ? (
+                      <VideoPost
+                        url={post.media_url}
+                        active={activeVideoId === post.id}
+                      />
+                    ) : post.media_type === "image" && post.media_url ? (
+                      <img
+                        src={post.media_url}
+                        alt="Campus post"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-emerald-950 via-zinc-950 to-black p-10">
+                        <p className="max-w-xl text-center text-2xl font-semibold leading-relaxed sm:text-4xl">
+                          {post.content}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* GRADIENT */}
+
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-black/20" />
+
+                  {/* CREATOR AND CAPTION */}
+
+                  <div className="absolute bottom-7 left-4 right-20 z-10">
+                    <div className="mb-3 flex items-center gap-3">
+                      <Avatar name={post.display_name} />
+
+                      <div>
+                        <p className="font-bold">
+                          {post.display_name}
+                        </p>
+                        <p className="text-xs text-white/60">
+                          {post.university || "CampusLink Student"}
+                          {" · "}
+                          {timeAgo(post.created_at)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {post.content &&
+                      (post.media_type === "image" ||
+                        post.media_type === "video") && (
+                        <p className="max-w-xl whitespace-pre-wrap text-sm leading-relaxed">
+                          {post.content}
+                        </p>
+                      )}
+
+                    {post.user_id === userId && (
+                      <button
+                        onClick={() => void deletePost(post)}
+                        className="mt-3 rounded-lg bg-black/50 px-3 py-2 text-xs text-red-300"
+                      >
+                        Delete post
+                      </button>
+                    )}
+                  </div>
+
+                  {/* ACTION BUTTONS */}
+
+                  <div className="absolute bottom-9 right-3 z-20 flex flex-col items-center gap-6">
+                    <button
+                      onClick={() => void toggleLike(post)}
+                      className="flex flex-col items-center gap-1"
+                    >
+                      <span className="text-3xl">
+                        {liked ? "❤️" : "🤍"}
+                      </span>
+                      <span className="text-xs">
+                        {post.likes_count || 0}
+                      </span>
+                    </button>
+
+                    <button
+                      onClick={() => void openComments(post)}
+                      className="flex flex-col items-center gap-1"
+                    >
+                      <span className="text-3xl">💬</span>
+                      <span className="text-xs">
+                        {post.comments_count || 0}
+                      </span>
+                    </button>
+
+                    <button
+                      onClick={() => void sharePost(post)}
+                      className="flex flex-col items-center gap-1"
+                    >
+                      <span className="text-3xl">↗️</span>
+                      <span className="text-xs">Share</span>
+                    </button>
+
+                    <button
+                      onClick={() => toggleSave(post.id)}
+                      className="flex flex-col items-center gap-1"
+                    >
+                      <span className="text-3xl">
+                        {saved ? "🔖" : "📑"}
+                      </span>
+                      <span className="text-xs">
+                        {saved ? "Saved" : "Save"}
+                      </span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </section>
+      )}
+
+      {/* CREATE BUTTON */}
+
       <button
-        type="button"
-        onClick={() => setComposerOpen(true)}
-        aria-label="Create a post"
-        className="fixed bottom-6 left-1/2 z-40 flex h-16 w-16 -translate-x-1/2 items-center justify-center rounded-full border-4 border-[#101010] bg-amber-400 text-4xl font-light text-black shadow-2xl transition hover:scale-110 hover:bg-amber-300"
+        onClick={() => setShowCreate(true)}
+        className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full bg-emerald-600 px-7 py-4 font-bold shadow-xl shadow-emerald-950/50"
       >
-        +
+        <span className="text-xl">＋</span>
+        Create
       </button>
 
-      {/* CREATE MODAL */}
-      {composerOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 px-4 py-8 backdrop-blur-sm">
-          <div className="my-auto w-full max-w-lg rounded-3xl border border-white/10 bg-[#1A1A1A] p-6 shadow-2xl">
-            <div className="mb-6 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-amber-400">
-                  CampusLink
-                </p>
-                <h2 className="mt-1 text-2xl font-black">Create Post</h2>
-              </div>
+      {/* CREATE POST MODAL */}
 
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 p-3 backdrop-blur-sm sm:items-center">
+          <form
+            onSubmit={createPost}
+            className="w-full max-w-lg rounded-3xl border border-white/10 bg-zinc-950 p-5"
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-xl font-bold">Create a post</h2>
               <button
                 type="button"
-                onClick={() => setComposerOpen(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/5 text-xl text-gray-400 hover:bg-white/10 hover:text-white"
+                onClick={() => setShowCreate(false)}
+                className="text-2xl text-white/50"
               >
                 ×
               </button>
             </div>
 
-            <div className="mb-5 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400 font-black text-black">
-                {displayName.charAt(0).toUpperCase()}
-              </div>
-
+            <div className="mb-4 flex items-center gap-3">
+              <Avatar name={displayName} />
               <div>
-                <p className="text-sm font-bold">{displayName}</p>
-                <p className="text-xs text-gray-500">{university}</p>
+                <p className="font-semibold">{displayName}</p>
+                <p className="text-xs text-white/50">
+                  {university || "CampusLink"}
+                </p>
               </div>
             </div>
 
-            <form onSubmit={publishPost}>
-              <textarea
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Write a caption or share your experience..."
-                rows={4}
-                maxLength={2000}
-                className="w-full resize-none rounded-2xl border border-white/10 bg-[#101010] p-4 text-sm leading-7 text-white outline-none placeholder:text-gray-600 focus:border-amber-400"
-              />
+            <textarea
+              value={newContent}
+              onChange={(event) => setNewContent(event.target.value)}
+              placeholder="What's happening on campus?"
+              rows={5}
+              className="w-full resize-none rounded-xl border border-white/10 bg-zinc-900 p-4 text-sm outline-none focus:border-emerald-500"
+            />
 
-              {/* MEDIA PREVIEW */}
-              {previewUrl && selectedFile && (
-                <div className="relative mt-4 overflow-hidden rounded-2xl border border-white/10 bg-black">
-                  {selectedFile.type.startsWith("video/") ? (
-                    <video
-                      src={previewUrl}
-                      controls
-                      playsInline
-                      className="mx-auto max-h-72 w-full object-contain"
-                    />
-                  ) : (
-                    <img
-                      src={previewUrl}
-                      alt="Selected upload preview"
-                      className="mx-auto max-h-72 w-full object-contain"
-                    />
-                  )}
+            <label className="mt-4 flex cursor-pointer items-center justify-center gap-3 rounded-xl border border-dashed border-white/20 bg-zinc-900 p-5 text-sm hover:border-emerald-500">
+              <span className="text-2xl">📷</span>
+              <span>
+                {mediaFile
+                  ? mediaFile.name
+                  : "Add a photo or video"}
+              </span>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedFile(null);
-                      setPreviewUrl("");
-
-                      if (fileInputRef.current) {
-                        fileInputRef.current.value = "";
-                      }
-                    }}
-                    className="absolute right-3 top-3 rounded-full bg-black/80 px-4 py-2 text-sm font-bold text-white"
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-
-              {/* FILE UPLOAD */}
               <input
-                ref={fileInputRef}
                 type="file"
-                accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png,image/webp"
+                accept="image/*,video/*"
                 onChange={handleFileChange}
                 className="hidden"
               />
+            </label>
 
+            {mediaFile && (
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-4 flex w-full items-center justify-center gap-3 rounded-xl border border-dashed border-amber-400/40 bg-amber-400/5 px-4 py-4 text-sm font-bold text-amber-400 transition hover:bg-amber-400/10"
+                onClick={() => setMediaFile(null)}
+                className="mt-2 text-xs text-red-400"
               >
-                <span className="text-xl">＋</span>
-                Add video or image
+                Remove selected media
               </button>
+            )}
 
-              <p className="mt-2 text-center text-xs text-gray-600">
-                MP4, WebM, MOV, JPG, PNG or WebP · Maximum 50 MB
-              </p>
+            <button
+              type="submit"
+              disabled={publishing}
+              className="mt-5 w-full rounded-xl bg-emerald-600 py-4 font-bold disabled:opacity-50"
+            >
+              {publishing ? "Publishing..." : "Publish post"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* COMMENTS PANEL */}
+
+      {commentsPost && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 sm:items-center">
+          <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-3xl border border-white/10 bg-zinc-950 sm:rounded-3xl">
+            <div className="flex items-center justify-between border-b border-white/10 p-5">
+              <h2 className="font-bold">Comments</h2>
+              <button
+                onClick={() => setCommentsPost(null)}
+                className="text-2xl text-white/50"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+              {loadingComments ? (
+                <p className="text-center text-sm text-white/50">
+                  Loading comments...
+                </p>
+              ) : comments.length === 0 ? (
+                <p className="py-10 text-center text-sm text-white/50">
+                  No comments yet. Start the conversation.
+                </p>
+              ) : (
+                comments.map((comment) => (
+                  <div key={comment.id} className="flex gap-3">
+                    <Avatar name={comment.display_name} />
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold">
+                          {comment.display_name}
+                        </p>
+                        <span className="text-xs text-white/40">
+                          {timeAgo(comment.created_at)}
+                        </span>
+                      </div>
+
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-white/80">
+                        {comment.content}
+                      </p>
+
+                      {comment.user_id === userId && (
+                        <button
+                          onClick={() => void deleteComment(comment)}
+                          className="mt-2 text-xs text-red-400"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={addComment}
+              className="flex gap-2 border-t border-white/10 p-4"
+            >
+              <input
+                value={commentText}
+                onChange={(event) => setCommentText(event.target.value)}
+                placeholder="Add a comment..."
+                className="min-w-0 flex-1 rounded-full bg-zinc-900 px-4 py-3 text-sm outline-none focus:ring-1 focus:ring-emerald-500"
+              />
 
               <button
                 type="submit"
-                disabled={publishing || (!content.trim() && !selectedFile)}
-                className="mt-6 w-full rounded-xl bg-amber-400 py-4 text-sm font-black text-black transition hover:bg-amber-300 disabled:opacity-50"
+                disabled={!commentText.trim()}
+                className="rounded-full bg-emerald-600 px-5 text-sm font-bold disabled:opacity-40"
               >
-                {publishing ? "Uploading and publishing..." : "Publish"}
+                Send
               </button>
             </form>
           </div>
         </div>
       )}
 
-      <footer className="border-t border-white/10 py-7 text-center text-xs text-gray-600">
-        © 2026 CampusLink. CONNECT. DISCOVER. TRADE. BELONG.
-      </footer>
+      {/* MESSAGE */}
+
+      {message && (
+        <div className="fixed bottom-24 left-1/2 z-[80] max-w-[90%] -translate-x-1/2 rounded-xl border border-white/10 bg-zinc-800 px-5 py-3 text-center text-sm shadow-xl">
+          {message}
+
+          <button
+            onClick={() => setMessage("")}
+            className="ml-3 text-white/50"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </main>
   );
 }
