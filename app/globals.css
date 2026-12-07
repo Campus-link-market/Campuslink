@@ -1,11 +1,57 @@
 @import "tailwindcss";
 
+/* =========================================
+   CAMPUSLINK DESIGN SYSTEM
+========================================= */
+
 :root {
-  --background: #f8fafc;
-  --foreground: #111827;
-  --primary: #d69e24;
-  --border: #e2e8f0;
+  color-scheme: light;
+
+  --bg: #f5f7f2;
+  --text: #243528;
+  --surface: #ffffff;
+  --surface-2: #f8faf6;
+  --muted: #758374;
+  --line: #e2e8df;
+
+  --primary: #315d3b;
+  --primary-hover: #24472d;
+  --accent: #d6a83f;
 }
+
+/* DARK THEME */
+
+.dark {
+  color-scheme: dark;
+
+  --bg: #101710;
+  --text: #f4f5ef;
+  --surface: #19251b;
+  --surface-2: #243126;
+  --muted: #a6b4a5;
+  --line: #344337;
+
+  --primary: #6c966c;
+  --primary-hover: #83a983;
+  --accent: #e5bd62;
+}
+
+/* TAILWIND CUSTOM COLOURS */
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-ink: var(--text);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-accent: var(--accent);
+}
+
+/* =========================================
+   GLOBAL BASE STYLES
+========================================= */
 
 html {
   min-height: 100%;
@@ -20,35 +66,61 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+
+  background: var(--bg);
+  color: var(--text);
+
+  font-family:
+    var(--font-geist-sans),
+    Arial,
+    Helvetica,
+    sans-serif;
+
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
+
+/* =========================================
+   FORM ELEMENTS
+========================================= */
 
 input,
 textarea,
 select {
   width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+
+  border: 1px solid var(--line);
+  border-radius: 10px;
+
   padding: 12px;
   outline: none;
+
+  font: inherit;
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  outline: 2px solid #d69e2440;
-  border-color: #d69e24;
+  border-color: var(--accent);
+  outline: 2px solid rgb(214 168 63 / 18%);
 }
 
 input::placeholder,
 textarea::placeholder {
-  opacity: 0.7;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+textarea {
+  resize: vertical;
 }
 
 button {
   cursor: pointer;
+  font: inherit;
 }
 
 button:disabled {
@@ -59,44 +131,42 @@ button:disabled {
 a {
   text-decoration: none;
 }
-/* CAMPUSLINK LIGHT THEME */
-html.light body {
-  background: #f8fafc;
-  color: #111827;
+
+/* =========================================
+   SCROLLBARS
+========================================= */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
 }
 
-html.light main[class*="bg-[#090d16]"] {
-  background: #f8fafc !important;
-  color: #111827 !important;
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
 }
 
-html.light header[class*="bg-[#0d1320]"] {
-  background: rgba(255, 255, 255, 0.96) !important;
-  border-color: #e5e7eb !important;
+*::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 20px;
 }
 
-html.light section[class*="from-[#182438]"] {
-  background: linear-gradient(135deg, #ffffff, #f1f5f9, #fff7e6) !important;
-  border-color: #e5e7eb !important;
+/* =========================================
+   ACCESSIBILITY
+========================================= */
+
+::selection {
+  background: rgb(214 168 63 / 30%);
+  color: var(--text);
 }
 
-html.light div[class*="bg-[#111827]"],
-html.light div[class*="bg-[#151d2d]"] {
-  background: #ffffff !important;
-  border-color: #e5e7eb !important;
-}
-
-html.light .text-white {
-  color: #111827 !important;
-}
-
-html.light .text-gray-300,
-html.light .text-gray-400,
-html.light .text-gray-500,
-html.light .text-gray-600 {
-  color: #64748b !important;
-}
-
-html.light .border-white\/10 {
-  border-color: #e2e8f0 !important;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
